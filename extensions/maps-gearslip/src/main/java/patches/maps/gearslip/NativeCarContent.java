@@ -41,7 +41,10 @@ public final class NativeCarContent {
         final String title;
         final List<String> texts;
         final Action action;
-        Row(String title,List<String> texts,Action action){this.title=title;this.texts=Collections.unmodifiableList(new ArrayList<>(texts));this.action=action;}
+        final Double lat;
+        final Double lng;
+        Row(String title,List<String> texts,Action action){this(title,texts,action,null,null);}
+        Row(String title,List<String> texts,Action action,Double lat,Double lng){this.title=title;this.texts=Collections.unmodifiableList(new ArrayList<>(texts));this.action=action;this.lat=lat;this.lng=lng;}
     }
     static final class Page {
         final Kind kind;
@@ -132,7 +135,9 @@ public final class NativeCarContent {
         List<Row> rows=new ArrayList<>();
         for(Object model:list(call(source,"c"))){
             Object place=field(model,"a");String title=text(call(place,"e"));if(title.isEmpty())continue;
-            rows.add(new Row(title,texts(call(place,"d")),new Action(model,title,"accept",18,true)));
+            double[] coords=extractPlaceLatLng(place);
+            rows.add(new Row(title,texts(call(place,"d")),new Action(model,title,"accept",18,true),
+                    coords==null?null:coords[0],coords==null?null:coords[1]));
         }
         Object footer=call(source,"b");
         if(footer!=null&&"qbo".equals(footer.getClass().getName())){
@@ -142,6 +147,19 @@ public final class NativeCarContent {
             rows.add(new Row(title,Collections.emptyList(),new Action(footer,title,"accept",19,true)));
         }
         return rows;
+    }
+    private static double[] extractPlaceLatLng(Object place){
+        try{
+            Object suggestion=field(place,"a");
+            if(suggestion==null)return null;
+            Object latLng=field(suggestion,"g");
+            if(latLng==null)return null;
+            Object lat=field(latLng,"a"),lng=field(latLng,"b");
+            if(lat instanceof Double&&lng instanceof Double)return new double[]{(Double)lat,(Double)lng};
+        }catch(Exception unavailable){
+            // Older or stubbed search items may not expose coordinates.
+        }
+        return null;
     }
     private String label(String name,String fallback){
         for(String pkg:new String[]{context.getPackageName(),"com.google.android.apps.maps"}){

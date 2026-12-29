@@ -84,6 +84,8 @@ public final class ProjectionRenderer {
     private long downTime;
     /** A host-reported drag start is used only by a drag that follows within this time. */
     static final long HOST_START_MS = 600;
+    /** Idle gap before closing a synthetic scroll gesture so slow panning stays one drag. */
+    static final long END_SCROLL_MS = 200;
     private float hostStartX, hostStartY;
     private long hostStartAt = Long.MIN_VALUE / 2;
     private float touchX, touchY;
@@ -398,28 +400,103 @@ public final class ProjectionRenderer {
             touchY = Math.max(1, Math.min(height - 1, touchY - distanceY));
             touch(MotionEvent.ACTION_MOVE, touchX, touchY);
             main.removeCallbacks(endScroll);
-            main.postDelayed(endScroll, 100);
+            main.postDelayed(endScroll, END_SCROLL_MS);
         });
     }
     /**
      * Where a drag without a known start begins. A mostly vertical drag goes to the list drawn on
      * top (any RecyclerView, including Maps' paged car lists, or a scroll/list view): search
      * results, categories, Settings, route options, place details. Otherwise it pans the map from
-     * the middle of the surface. The list itself does the scrolling, as under a real finger.
+     * an unobstructed point on the surface (the center whenever it is free).
      */
     static float[] dragAnchor(ViewGroup root, float distanceX, float distanceY, int width, int height) {
-        float[] map = {width / 2f, height / 2f};
         View list = Math.abs(distanceY) < Math.abs(distanceX) ? null : topList(root);
-        if (list == null) return map;
+        if (list == null) return mapAnchor(root, width, height);
         Rect visible = new Rect();
-        if (!list.getGlobalVisibleRect(visible)) return map;
+        if (!list.getGlobalVisibleRect(visible)) return mapAnchor(root, width, height);
         int[] origin = new int[2];
         root.getLocationInWindow(origin);
         return new float[]{visible.exactCenterX() - origin[0], visible.exactCenterY() - origin[1]};
     }
+    /** An unobstructed anchor point for map panning; returns the center whenever it is free. */
+    static float[] mapAnchor(ViewGroup root, int width, int height) {
+        float[] center = {width / 2f, height / 2f};
+        if (root == null || width <= 0 || height <= 0) return center;
+        List<Rect> occupied = NativeOccupiedAreas.of(root);
+        if (occupied.isEmpty() || !containsPoint(occupied, center[0], center[1])) return center;
+        List<float[]> candidates = new ArrayList<>();
+        int maxLeftRight = 0;
+        for (Rect rect : occupied) {
+            if (rect.left < width / 2 && rect.right < width - 16 && rect.right < width * 0.85f) {
+                if (rect.right > maxLeftRight) maxLeftRight = rect.right;
+            }
+        }
+        if (maxLeftRight > 0) {
+            float openX = (maxLeftRight + width) / 2f;
+            candidates.add(new float[]{openX, height / 2f});
+            candidates.add(new float[]{openX, height * 0.35f});
+            candidates.add(new float[]{openX, height * 0.65f});
+        }
+        float[] xs = {0.5f, 0.72f, 0.28f, 0.85f, 0.15f};
+        float[] ys = {0.5f, 0.33f, 0.67f, 0.2f, 0.8f};
+        for (float xf : xs) {
+            for (float yf : ys) {
+                candidates.add(new float[]{width * xf, height * yf});
+            }
+        }
+        float[] best = null;
+        double bestClearance = -1;
+        for (float[] candidate : candidates) {
+            float cx = candidate[0], cy = candidate[1];
+            if (cx < 1 || cx > width - 1 || cy < 1 || cy > height - 1) continue;
+            if (containsPoint(occupied, cx, cy)) continue;
+            double clearance = Math.min(Math.min(cx, width - cx), Math.min(cy, height - cy));
+            for (Rect rect : occupied) {
+                double dx = Math.max(Math.max(rect.left - cx, 0f), cx - rect.right);
+                double dy = Math.max(Math.max(rect.top - cy, 0f), cy - rect.bottom);
+                double dist = Math.hypot(dx, dy);
+                if (dist < clearance) clearance = dist;
+            }
+            if (clearance > bestClearance) {
+                bestClearance = clearance;
+                best = candidate;
+            }
+        }
+        return best != null ? best : center;
+    }
+    private static boolean containsPoint(List<Rect> rects, float x, float y) {
+        for (Rect rect : rects) {
+            if (x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom) return true;
+        }
+        return false;
+    }
+    private static final String[] NON_LIST_CONTAINERS = {
+        "nav_card_view", "status_card_view", "trip_view_pager",
+        "alert_cards_placeholder", "upcoming_rest_stop",
+        "one_bar_ellipsizing_container", "one_bar_bottom_group",
+        "zoom_widget_view", "recenter_button_container",
+        "speed_limit_and_watermark_view",
+    };
+    /** True for turn-card / pager / HUD chrome whose internal RecyclerViews must never absorb list drags or search badges. */
+    static boolean isNonListContainer(View view) {
+        if (view == null) return false;
+        if (view instanceof android.widget.HorizontalScrollView) return true;
+        for (Class<?> type = view.getClass(); type != null && type != View.class; type = type.getSuperclass()) {
+            String name = type.getName();
+            if (name.endsWith("ViewPager") || name.endsWith("ViewPager2") || name.endsWith("TurnCardContainerLayout")) return true;
+        }
+        String resName = NativeOccupiedAreas.name(view);
+        if (resName != null) {
+            for (String blocked : NON_LIST_CONTAINERS) {
+                if (blocked.equals(resName)) return true;
+            }
+        }
+        return false;
+    }
     /** The visible list drawn last (on top), depth first in drawing order; null when none is shown. */
     static View topList(View view) {
         if (view == null || view.getVisibility() != View.VISIBLE || view.getAlpha() == 0f || view.getWidth() <= 0 || view.getHeight() <= 0) return null;
+        if (isNonListContainer(view)) return null;
         View found = null;
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
@@ -428,7 +505,9 @@ public final class ProjectionRenderer {
         if (found != null) return found;
         return isList(view) && view.getGlobalVisibleRect(new Rect()) ? view : null;
     }
-    private static boolean isList(View view) {
+    static boolean isList(View view) {
+        if ((view.canScrollHorizontally(1) || view.canScrollHorizontally(-1))
+                && !view.canScrollVertically(1) && !view.canScrollVertically(-1)) return false;
         if (view instanceof android.widget.AbsListView || view instanceof android.widget.ScrollView) return true;
         for (Class<?> type = view.getClass(); type != null && type != View.class; type = type.getSuperclass()) {
             String name = type.getName();

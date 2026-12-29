@@ -237,10 +237,12 @@ public final class BydVehicle {
     private static final java.util.WeakHashMap<TextView, String> CLIPPED_INLINE = new java.util.WeakHashMap<>();
     private static final java.util.regex.Pattern TIME_PATTERN = java.util.regex.Pattern.compile("[0-9]{1,2}:[0-9]{2}");
 
-    private static void paintCar(View root) {
+    static void paintCar(View root) {
+        if (root == null) return;
         if (!showEstimate(root.getContext())) {
             hideChip();
             lastCarSubApplied = "";
+            paintCarSearchResults(root, null, null);
             return;
         }
         if (!(root instanceof android.view.ViewGroup)) {
@@ -250,6 +252,7 @@ public final class BydVehicle {
         TextView duration = findEtaInBottomCard(root);
         if (duration == null) {
             hideChip();
+            paintCarSearchResults(root, null, null);
             return;
         }
         onNavigationFrame(root.getContext());
@@ -259,6 +262,7 @@ public final class BydVehicle {
         int level = chargeLevel();
         if (level < 0) {
             hideChip();
+            paintCarSearchResults(root, duration, null);
             return;
         }
         CharSequence badge = badgeText(level);
@@ -285,6 +289,7 @@ public final class BydVehicle {
             lastCarSubApplied = "";
             showChip(root, duration, badge);
         }
+        paintCarSearchResults(root, duration, arrivalLine);
     }
 
     private static String cardWidthKey(View root, TextView target, String badge) {
@@ -746,7 +751,390 @@ public final class BydVehicle {
             "([0-9]+(?:[.,][0-9]{3})*(?:[.,][0-9]+)?)\\s*(mi|km|m|ft|miles|mile|kilometres|kilometers|kilometre|kilometer|feet|foot)\\b",
             java.util.regex.Pattern.CASE_INSENSITIVE);
 
-    private static void paint(android.app.Activity activity) {
+    /** Stricter distance matcher for search rows (ignores speeds like "50 km/h", "100 M St", "$5M"). */
+    private static final java.util.regex.Pattern SEARCH_DISTANCE = java.util.regex.Pattern.compile(
+            "(?<![A-Za-z0-9$\u20AC\u00A3#/.])([0-9]+(?:[.,][0-9]{3})*(?:[.,][0-9]+)?)\\s*(km|mi|ft|miles|mile|kilometres|kilometers|kilometre|kilometer|feet|foot|m)\\b(?!/[A-Za-z])",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    private static final double ROAD_DETOUR_FACTOR = 1.25;
+    private static final double MAX_SEARCH_DISTANCE_KM = 50_000.0;
+    private static final String[] CAR_SEARCH_LIST_IDS = {
+        "navigation_search_results_list",
+        "enroute_search_result_list",
+        "destination_input_keyboard_search_results_view",
+        "destination_input_recent_place_list_view",
+        "main_suggested_destinations_card",
+        "suggested_destinations_list",
+        "menu_frame_view",
+    };
+    private static final String[] PHONE_SEARCH_CONTAINER_IDS = {
+        "typed_suggest_container",
+        "search_list_layout",
+        "navigation_search_results_list",
+        "enroute_search_result_list",
+        "suggested_destinations_list",
+    };
+    private static final java.util.WeakHashMap<TextView, Boolean> SEARCH_WATCHED = new java.util.WeakHashMap<>();
+    /** Null in production; tests pin the device coordinates without Android location services. */
+    static volatile double[] locationOverrideForTesting;
+
+    /** Span marking a badge we injected into a search result TextView so it can be replaced/stripped cleanly. */
+    private static final class BatteryBadgeSpan extends android.text.style.ForegroundColorSpan {
+        BatteryBadgeSpan(int color) { super(color); }
+    }
+
+    static final class DistanceMatch {
+        final int start;
+        final int end;
+        final double km;
+        DistanceMatch(int start, int end, double km) {
+            this.start = start;
+            this.end = end;
+            this.km = km;
+        }
+    }
+
+    /** Finds the first valid distance token in a search result string, or null when none exists. */
+    static DistanceMatch findSearchDistance(String text) {
+        if (text == null || text.isEmpty()) return null;
+        java.util.regex.Matcher matcher = SEARCH_DISTANCE.matcher(text);
+        while (matcher.find()) {
+            String unitToken = matcher.group(2);
+            // Reject uppercase single "M" (e.g. "100 M St", "$5M") while allowing "m", "km", "KM", "mi", "ft".
+            if ("M".equals(unitToken)) continue;
+            try {
+                double km = BydEtaText.kilometres(parseDistanceNumber(matcher.group(1)), unitToken);
+                if (km >= 0 && km <= MAX_SEARCH_DISTANCE_KM) {
+                    return new DistanceMatch(matcher.start(), matcher.end(), km);
+                }
+            } catch (NumberFormatException unreadable) {
+                // Continue looking for another valid distance in the same string.
+            }
+        }
+        return null;
+    }
+
+    /** Distance in kilometres from a search result string, or -1 when unreadable. */
+    static double parseSearchDistanceKm(CharSequence text) {
+        if (text == null) return -1;
+        DistanceMatch match = findSearchDistance(text.toString());
+        return match == null ? -1 : match.km;
+    }
+
+    /** Estimated arrival charge for a candidate destination distance; does not mutate active trip state. */
+    static int arrivalPercentForDistanceKm(double distanceKm) {
+        if (!showEstimate(appContext())) return -1;
+        if (!DEMO && !fresh(timestamp, System.currentTimeMillis())) return -1;
+        if (!Double.isFinite(distanceKm) || distanceKm < 0) return -1;
+        int charge = DEMO ? 62 : soc;
+        int range = DEMO ? 310 : rangeKm;
+        String rangeUnit = DEMO ? "km" : unit;
+        double rangeInKm = BydEtaText.kilometres(range, rangeUnit);
+        if (rangeInKm <= 0) return -1;
+        return BydEtaText.arrivalPercent(charge, (int) Math.round(rangeInKm), distanceKm);
+    }
+
+    /** Freshest last-known device location as {lat, lng}, or null when unavailable. */
+    static double[] currentLocation(Context context) {
+        double[] override = locationOverrideForTesting;
+        if (override != null) return override;
+        if (context == null) context = appContext();
+        if (context == null) return null;
+        try {
+            Object raw = context.getSystemService(Context.LOCATION_SERVICE);
+            if (!(raw instanceof android.location.LocationManager)) return null;
+            android.location.LocationManager manager = (android.location.LocationManager) raw;
+            java.util.List<String> providers = new java.util.ArrayList<>();
+            providers.add(android.location.LocationManager.GPS_PROVIDER);
+            if (Build.VERSION.SDK_INT >= 31) providers.add("fused");
+            providers.add(android.location.LocationManager.NETWORK_PROVIDER);
+            providers.add(android.location.LocationManager.PASSIVE_PROVIDER);
+            long now = System.currentTimeMillis();
+            android.location.Location bestFresh = null;
+            android.location.Location bestAny = null;
+            for (String provider : providers) {
+                try {
+                    android.location.Location loc = manager.getLastKnownLocation(provider);
+                    if (loc == null) continue;
+                    if (bestAny == null || loc.getTime() > bestAny.getTime()) bestAny = loc;
+                    if (now - loc.getTime() <= MAX_AGE_MS) {
+                        if (bestFresh == null || loc.getTime() > bestFresh.getTime()) bestFresh = loc;
+                    }
+                } catch (RuntimeException ignored) {
+                    // Provider unavailable or permission denied; try the next one.
+                }
+            }
+            android.location.Location chosen = bestFresh != null ? bestFresh : bestAny;
+            if (chosen == null) return null;
+            return new double[]{chosen.getLatitude(), chosen.getLongitude()};
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+    }
+
+    /** Approximate arrival charge using straight-line distance × road detour factor; -1 when unavailable. */
+    static int arrivalPercentForLatLng(Context context, double destLat, double destLng) {
+        double[] origin = currentLocation(context);
+        if (origin == null || origin.length < 2) return -1;
+        double straightKm = BydEtaText.haversineKm(origin[0], origin[1], destLat, destLng);
+        if (straightKm < 0) return -1;
+        return arrivalPercentForDistanceKm(straightKm * ROAD_DETOUR_FACTOR);
+    }
+
+    /**
+     * Decorates one Android Auto SearchTemplate row's secondary text lines with the estimated
+     * destination battery percentage. Falls back to coordinates when no text line states a distance.
+     */
+    static java.util.List<String> decorateSearchRowTexts(
+            Context context, java.util.List<String> texts, Double destLat, Double destLng) {
+        if (!showEstimate(context)) return texts;
+        if (!DEMO && !fresh(timestamp, System.currentTimeMillis())) {
+            refresh(context);
+            return texts;
+        }
+        if (texts != null) {
+            for (int i = 0; i < texts.size(); i++) {
+                String line = texts.get(i);
+                DistanceMatch match = findSearchDistance(line);
+                if (match == null) continue;
+                int arrival = arrivalPercentForDistanceKm(match.km);
+                if (arrival < 0) continue;
+                String inserted = SUFFIX_TAIL + badgeText(arrival);
+                java.util.List<String> copy = new java.util.ArrayList<>(texts);
+                copy.set(i, line.substring(0, match.end) + inserted + line.substring(match.end));
+                return copy;
+            }
+        }
+        if (destLat != null && destLng != null) {
+            int arrival = arrivalPercentForLatLng(context, destLat, destLng);
+            if (arrival >= 0) {
+                String badge = BydEtaText.formatSearchBattery(arrival, true);
+                if (texts == null || texts.isEmpty()) return java.util.Collections.singletonList(badge);
+                java.util.List<String> copy = new java.util.ArrayList<>(texts);
+                copy.set(0, badge + SUFFIX_TAIL + texts.get(0));
+                return copy;
+            }
+        }
+        return texts;
+    }
+
+    /** Removes any {@link BatteryBadgeSpan} ranges inserted by this patch, preserving original text and spans. */
+    static CharSequence stripBadgeSpans(CharSequence text) {
+        if (!(text instanceof android.text.Spanned)) return text;
+        android.text.Spanned spanned = (android.text.Spanned) text;
+        BatteryBadgeSpan[] spans = spanned.getSpans(0, text.length(), BatteryBadgeSpan.class);
+        if (spans == null || spans.length == 0) return text;
+        java.util.List<int[]> ranges = new java.util.ArrayList<>(spans.length);
+        for (BatteryBadgeSpan span : spans) {
+            int start = spanned.getSpanStart(span);
+            int end = spanned.getSpanEnd(span);
+            if (start >= 0 && end > start) ranges.add(new int[]{start, end});
+        }
+        if (ranges.isEmpty()) return text;
+        ranges.sort((a, b) -> Integer.compare(b[0], a[0]));
+        android.text.SpannableStringBuilder ssb = new android.text.SpannableStringBuilder(text);
+        int lastStart = ssb.length();
+        for (int[] range : ranges) {
+            int start = range[0];
+            int end = Math.min(range[1], lastStart);
+            if (start < end) {
+                ssb.delete(start, end);
+                lastStart = start;
+            }
+        }
+        return ssb;
+    }
+
+    /** Appends/updates a coloured destination battery badge immediately after the distance in {@code tv}. */
+    static void decorateDistanceTextView(TextView tv, Context context) {
+        if (tv == null || tv instanceof android.widget.EditText || !tv.isShown()) return;
+        CharSequence raw = tv.getText();
+        CharSequence base = stripBadgeSpans(raw);
+        boolean hadBadge = base != raw;
+        if (!showEstimate(context) || (!DEMO && !fresh(timestamp, System.currentTimeMillis()))) {
+            if (hadBadge) {
+                reapplying = true;
+                try {
+                    tv.setText(base, TextView.BufferType.SPANNABLE);
+                } finally {
+                    reapplying = false;
+                }
+            }
+            return;
+        }
+        if (base == null || base.length() == 0) {
+            if (hadBadge) {
+                reapplying = true;
+                try {
+                    tv.setText("", TextView.BufferType.SPANNABLE);
+                } finally {
+                    reapplying = false;
+                }
+            }
+            return;
+        }
+        String baseStr = base.toString();
+        DistanceMatch match = findSearchDistance(baseStr);
+        if (match == null) {
+            if (hadBadge) {
+                reapplying = true;
+                try {
+                    tv.setText(base, TextView.BufferType.SPANNABLE);
+                } finally {
+                    reapplying = false;
+                }
+            }
+            return;
+        }
+        int arrival = arrivalPercentForDistanceKm(match.km);
+        if (arrival < 0) {
+            if (hadBadge) {
+                reapplying = true;
+                try {
+                    tv.setText(base, TextView.BufferType.SPANNABLE);
+                } finally {
+                    reapplying = false;
+                }
+            }
+            return;
+        }
+        String badge = badgeText(arrival).toString();
+        String sep = SUFFIX_TAIL;
+        if (baseStr.trim().length() == match.end - match.start && tv.getWidth() > 0) {
+            int innerW = tv.getWidth() - tv.getPaddingLeft() - tv.getPaddingRight();
+            if (innerW > 0 && tv.getPaint().measureText(baseStr + sep + badge) > innerW) {
+                if (tv.getMaxLines() == 1) {
+                    tv.setSingleLine(false);
+                    tv.setMaxLines(2);
+                }
+                sep = "\n";
+            }
+        }
+        String inserted = sep + badge;
+        int color = socColor(tv, arrival);
+        int spanEnd = match.end + inserted.length();
+        if (hadBadge && raw instanceof android.text.Spanned) {
+            android.text.Spanned spanned = (android.text.Spanned) raw;
+            BatteryBadgeSpan[] existing = spanned.getSpans(0, raw.length(), BatteryBadgeSpan.class);
+            String expected = baseStr.substring(0, match.end) + inserted + baseStr.substring(match.end);
+            if (existing != null && existing.length == 1
+                    && existing[0].getForegroundColor() == color
+                    && spanned.getSpanStart(existing[0]) == match.end
+                    && spanned.getSpanEnd(existing[0]) == spanEnd
+                    && expected.equals(raw.toString())) {
+                watchSearchTarget(tv);
+                return;
+            }
+        }
+        android.text.SpannableStringBuilder ssb = new android.text.SpannableStringBuilder(base);
+        ssb.insert(match.end, inserted);
+        ssb.setSpan(new BatteryBadgeSpan(color), match.end, spanEnd, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        reapplying = true;
+        try {
+            tv.setText(ssb, TextView.BufferType.SPANNABLE);
+        } finally {
+            reapplying = false;
+        }
+        watchSearchTarget(tv);
+    }
+
+    private static void watchSearchTarget(final TextView target) {
+        if (SEARCH_WATCHED.containsKey(target)) return;
+        SEARCH_WATCHED.put(target, Boolean.TRUE);
+        target.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
+            @Override public void afterTextChanged(android.text.Editable s) {
+                if (reapplying || s == null || s.length() == 0) return;
+                BatteryBadgeSpan[] existing = s.getSpans(0, s.length(), BatteryBadgeSpan.class);
+                if (existing != null && existing.length > 0) return;
+                decorateDistanceTextView(target, target.getContext());
+            }
+        });
+    }
+
+    private static boolean isCarSearchList(View view) {
+        String name = NativeOccupiedAreas.name(view);
+        if (name != null) {
+            for (String id : CAR_SEARCH_LIST_IDS) {
+                if (id.equals(name)) return true;
+            }
+        }
+        return ProjectionRenderer.isList(view);
+    }
+
+    /** Walks car search/destination lists and decorates every visible distance TextView without touching turn cards or HUD chrome. */
+    static void paintCarSearchResults(View root, View excludeDuration, View excludeArrival) {
+        if (!(root instanceof android.view.ViewGroup)) return;
+        Context context = root.getContext();
+        TextView chip = carChip == null ? null : carChip.get();
+        if (!showEstimate(context)) {
+            stripSearchBadgesInTree(root, excludeDuration, excludeArrival, chip);
+            return;
+        }
+        if (!DEMO && !fresh(timestamp, System.currentTimeMillis())) {
+            refresh(context);
+            return;
+        }
+        walkCarSearch(root, context, excludeDuration, excludeArrival, chip, false);
+    }
+
+    private static void stripSearchBadgesInTree(View view, View excludeDuration, View excludeArrival, View chip) {
+        if (view == null || view == excludeDuration || view == excludeArrival || view == chip) return;
+        if (view instanceof TextView && !(view instanceof android.widget.EditText)) {
+            TextView tv = (TextView) view;
+            CharSequence raw = tv.getText();
+            CharSequence base = stripBadgeSpans(raw);
+            if (base != raw) {
+                reapplying = true;
+                try {
+                    tv.setText(base, TextView.BufferType.SPANNABLE);
+                } finally {
+                    reapplying = false;
+                }
+            }
+            return;
+        }
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                stripSearchBadgesInTree(group.getChildAt(i), excludeDuration, excludeArrival, chip);
+            }
+        }
+    }
+
+    private static void walkCarSearch(
+            View view, Context context, View excludeDuration, View excludeArrival, View chip, boolean inSearch) {
+        if (view == null || view == excludeDuration || view == excludeArrival || view == chip || !view.isShown()) return;
+        if (ProjectionRenderer.isNonListContainer(view)) return;
+        if (inSearch) {
+            if (view instanceof TextView) {
+                decorateDistanceTextView((TextView) view, context);
+                return;
+            }
+            if (view instanceof android.view.ViewGroup) {
+                android.view.ViewGroup group = (android.view.ViewGroup) view;
+                for (int i = 0; i < group.getChildCount(); i++) {
+                    walkCarSearch(group.getChildAt(i), context, excludeDuration, excludeArrival, chip, true);
+                }
+            }
+            return;
+        }
+        boolean enter = isCarSearchList(view);
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                walkCarSearch(group.getChildAt(i), context, excludeDuration, excludeArrival, chip, enter);
+            }
+        }
+    }
+
+    static void paint(android.app.Activity activity) {
+        paintPhoneNavigation(activity);
+        paintPhoneSearchResults(activity);
+    }
+
+    private static void paintPhoneNavigation(android.app.Activity activity) {
         if (!showEstimate(activity)) return;
         int id = activity.getResources().getIdentifier(
                 "navigation_time_remaining_label", "id", activity.getPackageName());
@@ -778,6 +1166,48 @@ public final class BydVehicle {
         ssb.setSpan(new android.text.style.ForegroundColorSpan(socColor(view, level)),
                 start, ssb.length(), android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         view.setText(ssb, TextView.BufferType.SPANNABLE);
+    }
+
+    /** Decorates phone search bar autocomplete suggestions and search result lists with destination battery. */
+    static void paintPhoneSearchResults(android.app.Activity activity) {
+        if (activity == null) return;
+        int navLabelId = activity.getResources().getIdentifier(
+                "navigation_time_remaining_label", "id", activity.getPackageName());
+        View navLabel = navLabelId == 0 ? null : activity.findViewById(navLabelId);
+        if (!showEstimate(activity)) {
+            for (String name : PHONE_SEARCH_CONTAINER_IDS) {
+                int id = activity.getResources().getIdentifier(name, "id", activity.getPackageName());
+                if (id == 0) continue;
+                View container = activity.findViewById(id);
+                if (container != null) stripSearchBadgesInTree(container, navLabel, null, null);
+            }
+            return;
+        }
+        if (!DEMO && !fresh(timestamp, System.currentTimeMillis())) {
+            refresh(activity.getApplicationContext());
+            return;
+        }
+        for (String name : PHONE_SEARCH_CONTAINER_IDS) {
+            int id = activity.getResources().getIdentifier(name, "id", activity.getPackageName());
+            if (id == 0) continue;
+            View container = activity.findViewById(id);
+            if (container == null || !container.isShown()) continue;
+            walkPhoneSearch(container, activity, navLabel);
+        }
+    }
+
+    private static void walkPhoneSearch(View view, Context context, View navLabel) {
+        if (view == null || view == navLabel || !view.isShown()) return;
+        if (view instanceof TextView) {
+            decorateDistanceTextView((TextView) view, context);
+            return;
+        }
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                walkPhoneSearch(group.getChildAt(i), context, navLabel);
+            }
+        }
     }
 
     private static int socColor(TextView card, int level) {
@@ -890,6 +1320,7 @@ public final class BydVehicle {
         travelledKm = 0;
         lastRemainingForTrip = -1;
         showEstimateOverride = null;
+        locationOverrideForTesting = null;
     }
 
     /** Tests pin the toggle without Android prefs. */

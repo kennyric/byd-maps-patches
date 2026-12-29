@@ -558,8 +558,10 @@ public final class NativeCarService extends Service {
     }
     private List<Bundle> contentRows(Session session,NativeCarContent.Page page){
         List<Bundle> rows=new ArrayList<>();
-        for(NativeCarContent.Row row:page.rows)
-            rows.add(CarProtocol.contentRow(row.title,row.texts,row.action==null?null:new ContentActionBinder(session,row.action),row.action==null||row.action.enabled));
+        for(NativeCarContent.Row row:page.rows){
+            List<String> texts=BydVehicle.decorateSearchRowTexts(this,row.texts,row.lat,row.lng);
+            rows.add(CarProtocol.contentRow(row.title,texts,row.action==null?null:new ContentActionBinder(session,row.action),row.action==null||row.action.enabled));
+        }
         return rows;
     }
 

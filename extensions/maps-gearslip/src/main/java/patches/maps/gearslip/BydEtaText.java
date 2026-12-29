@@ -128,4 +128,29 @@ public final class BydEtaText {
                 return -1;
         }
     }
+
+    /** Great-circle distance in kilometres between two WGS-84 coordinates; -1 when invalid. */
+    public static double haversineKm(double lat1, double lon1, double lat2, double lon2) {
+        if (!Double.isFinite(lat1) || !Double.isFinite(lon1)
+                || !Double.isFinite(lat2) || !Double.isFinite(lon2)) {
+            return -1;
+        }
+        if (Math.abs(lat1) > 90.0 || Math.abs(lat2) > 90.0
+                || Math.abs(lon1) > 180.0 || Math.abs(lon2) > 180.0) {
+            return -1;
+        }
+        double dLat = Math.toRadians(lat2 - lat1);
+        double dLon = Math.toRadians(lon2 - lon1);
+        double a = Math.sin(dLat / 2.0) * Math.sin(dLat / 2.0)
+                + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
+                * Math.sin(dLon / 2.0) * Math.sin(dLon / 2.0);
+        double c = 2.0 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0.0, 1.0 - a)));
+        return 6371.0 * c;
+    }
+
+    /** Compact arrival battery label for search results, e.g. "59%" or "~59%". */
+    public static String formatSearchBattery(int arrivalPercent, boolean approximate) {
+        if (arrivalPercent < 0) return "";
+        return (approximate ? "~" : "") + arrivalPercent + "%";
+    }
 }

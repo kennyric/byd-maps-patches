@@ -59,4 +59,19 @@ public class BydArrivalTest {
     @Test public void unknownUnitsAreRejected() {
         assertEquals(-1, BydEtaText.kilometres(10, "parsecs"), 0.00001);
     }
+
+    @Test public void haversineComputesKnownDistanceAndRejectsInvalidCoords() {
+        // One degree of latitude is ~111.195 km.
+        assertEquals(111.195, BydEtaText.haversineKm(0.0, 0.0, 1.0, 0.0), 0.2);
+        assertEquals(0.0, BydEtaText.haversineKm(-6.2, 106.8, -6.2, 106.8), 0.0001);
+        assertEquals(-1, BydEtaText.haversineKm(Double.NaN, 0, 1, 0), 0.0001);
+        assertEquals(-1, BydEtaText.haversineKm(91, 0, 0, 0), 0.0001);
+        assertEquals(-1, BydEtaText.haversineKm(0, 181, 0, 0), 0.0001);
+    }
+
+    @Test public void searchBatteryFormatsExactAndApproximateLabels() {
+        assertEquals("59%", BydEtaText.formatSearchBattery(59, false));
+        assertEquals("~59%", BydEtaText.formatSearchBattery(59, true));
+        assertEquals("", BydEtaText.formatSearchBattery(-1, true));
+    }
 }
