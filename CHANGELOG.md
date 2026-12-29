@@ -1,3 +1,47 @@
+## [1.96.0-dev.2](https://github.com/kennyric/byd-maps-patches/compare/v1.96.0-dev.1...v1.96.0-dev.2) (2026-12-29)
+
+### ✨ New Features
+
+* **Google Maps:** enable Android Auto search-bar voice search via Android's `SpeechRecognizer` ([5bbf77a](https://github.com/kennyric/byd-maps-patches/commit/5bbf77a2b45c50b4c64def1a239c656b1c525d26))
+
+### 🐛 Bug Fixes
+
+* **Google Maps:** fix the disabled, crossed-out microphone button in the car search bar by replacing Google's private Gearhead demand-space channel on public Car App Library sessions ([5bbf77a](https://github.com/kennyric/byd-maps-patches/commit/5bbf77a2b45c50b4c64def1a239c656b1c525d26))
+
+## [1.96.0-dev.1](https://github.com/kennyric/byd-maps-patches/compare/v1.95.1...v1.96.0-dev.1) (2026-12-29)
+
+### ✨ New Features
+
+* **Google Maps:** show per-destination BYD arrival battery estimates across Android Auto search bar/results and phone search bar/results ([b4435c2](https://github.com/kennyric/byd-maps-patches/commit/b4435c2ca3345a676acd562984371ad4efefd54c))
+
+### 🐛 Bug Fixes
+
+* **Google Maps:** fix Android Auto map swipes triggering next-turn card paging by excluding turn-card `ViewPager2` and horizontal `RecyclerView`s from `dragAnchor`, avoiding occupied cards, and raising the scroll idle window to 200 ms ([b4435c2](https://github.com/kennyric/byd-maps-patches/commit/b4435c2ca3345a676acd562984371ad4efefd54c))
+
+## [1.95.1](https://github.com/kennyric/byd-maps-patches/compare/v1.95.0...v1.95.1) (2026-11-23)
+
+### 🐛 Bug Fixes
+
+* **Google Maps:** back off BYD provider reads when `byd-open-remote` is missing or silent ([a0aa184](https://github.com/kennyric/byd-maps-patches/commit/a0aa18493c1e2f01f1e0ce33f1b710af284a9dd7))
+* **General:** ignore prerelease tags when resolving the stable version ([f7a0543](https://github.com/kennyric/byd-maps-patches/commit/f7a0543e3da0c91551bb378218bb48f6fc0c4169))
+
+## [1.95.0](https://github.com/kennyric/byd-maps-patches/compare/v1.94.2...v1.95.0) (2026-11-22)
+
+### ✨ New Features
+
+* **Google Maps:** let the BYD arrival battery estimate be switched off in Customization ([cf716eb](https://github.com/kennyric/byd-maps-patches/commit/cf716eb3550d174f72c2b1d58ad2f4517b438cc7))
+* **Google Maps:** show only the arrival charge percentage in the ETA badge ([5e0e088](https://github.com/kennyric/byd-maps-patches/commit/5e0e088f3de9285c0c36b1b5f210f74cd09e477c))
+
+## [1.94.0](https://github.com/kennyric/byd-maps-patches/compare/v1.93.3...v1.94.0) (2026-11-22)
+
+### ✨ New Features
+
+* **Google Maps:** send driven distance with every BYD refresh request ([b03754b](https://github.com/kennyric/byd-maps-patches/commit/b03754b1))
+
+### 🐛 Bug Fixes
+
+* **Google Maps:** draw the car badge arrow with a raised text span ([da1e6d5](https://github.com/kennyric/byd-maps-patches/commit/da1e6d53))
+
 <!-- dap-release-branding:v1 -->
 ![Dutch App Patches. Dutch apps. Your choices.](https://gitlab.com/johninnld/nl-morphe-patches/-/raw/614d4a613eaa4541fd176f300d11b6487664831b/docs/site/assets/brand/release-banner.png)
 
