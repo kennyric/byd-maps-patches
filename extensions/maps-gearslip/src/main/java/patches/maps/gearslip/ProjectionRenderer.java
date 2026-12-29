@@ -176,6 +176,7 @@ public final class ProjectionRenderer {
         if (closed) return;
         closed = true;
         LocalCarUiSession.detach(this);
+        NativeCarVoiceSearch.stop();
         content.close(this);
         telemetryNavigation(false);
         telemetrySession(false);

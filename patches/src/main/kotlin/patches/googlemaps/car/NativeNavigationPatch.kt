@@ -264,12 +264,28 @@ val nativeCarNavigationPatch = bytecodePatch(
         if(entryConstants.size!=1)throw PatchException("Maps' car decor factory changed")
         val entry=entryConstants.single()
         decorFactory.replaceInstruction(entry.index,"const-string v${(entry.value as OneRegisterInstruction).registerA}, \"patches.maps.gearslip.LocalCarUiEntry\"")
-        // Google's demand-space microphone belongs to its private host. Do not
-        // display an action which a repackaged public CAL client cannot execute.
-        // Native typed search and its genuine editor remain available.
-        requireMethod("Ltqb;","s",emptyList(),"Z")
-        mutableClassDefBy("Ltqb;").methods.single{it.name=="s"&&it.parameterTypes.isEmpty()&&it.returnType=="Z"}
-            .addInstructions(0,"const/4 v0, 0x0\nreturn v0")
+        // Route Maps' car microphone through Android's SpeechRecognizer on the active
+        // public CAL session instead of Google's private Gearhead demand-space channel.
+        requireMethod("Ltqb;", "s", emptyList(), "Z")
+        mutableClassDefBy("Ltqb;").methods.single { it.name == "s" && it.parameterTypes.isEmpty() && it.returnType == "Z" }
+            .addInstructions(0, """
+                invoke-static {p0}, Lpatches/maps/gearslip/NativeCarVoiceSearch;->isAvailable(Landroid/content/Context;)Z
+                move-result v0
+                return v0
+            """)
+        requireMethod("Ltqb;", "r", listOf("Lpqf;"), "V")
+        val voiceTrigger = mutableClassDefBy("Ltqb;").methods.single {
+            it.name == "r" && it.parameterTypes.map(CharSequence::toString) == listOf("Lpqf;") && it.returnType == "V"
+        }
+        if (voiceTrigger.implementation!!.registerCount < 2)
+            throw PatchException("Maps' car voice trigger has no scratch register")
+        voiceTrigger.addInstructionsWithLabels(0, """
+            invoke-static {}, Lpatches/maps/gearslip/NativeCarNavigationSession;->usesPublicHost()Z
+            move-result v0
+            if-eqz v0, :original_car_voice
+            invoke-static {}, Lpatches/maps/gearslip/NativeCarVoiceSearch;->triggerActive()V
+            return-void
+        """, ExternalLabel("original_car_voice", voiceTrigger.implementation!!.instructions.first()))
         requireMethod("L$ORIGINAL;".replace('.', '/'), "b", emptyList(), "Ljava/lang/Class;")
         requireField("Lbepc;", "a", "Ljava/lang/ref/WeakReference;")
         requireField("Lbesr;", "H", "I")

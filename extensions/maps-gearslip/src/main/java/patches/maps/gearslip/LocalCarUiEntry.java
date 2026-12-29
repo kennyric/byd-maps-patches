@@ -127,9 +127,17 @@ public final class LocalCarUiEntry {
     public IBinder getFacetBarController(){return new Controller("FacetBarController"){
         @Override boolean dispatch(int code,Parcel in,Parcel out){if(code!=1)return false;facetVisible=in.readInt()!=0;out.writeNoException();return true;}
     };}
-    public IBinder getVoiceSearchController(){return unsupported("VoiceSearchController");}
-    public void onStart(){started=true;}
-    public void onStop(){started=false;}
+    private final IBinder voiceSearch=new Controller("VoiceSearchController"){
+        @Override boolean dispatch(int code,Parcel in,Parcel out){
+            if(code!=1)return false;
+            if(in.readInt()!=0)Bundle.CREATOR.createFromParcel(in);
+            if(started)NativeCarVoiceSearch.start(decorContext,owner,content);
+            out.writeNoException();return true;
+        }
+    };
+    public IBinder getVoiceSearchController(){return voiceSearch;}
+    public void onStart(){started=true;NativeCarVoiceSearch.attach(owner,decorContext,content);}
+    public void onStop(){started=false;NativeCarVoiceSearch.detach(owner);NativeCarVoiceSearch.stop();}
     public void onConfigurationChanged(Configuration configuration){
         Resources resources=decorContext.getResources();DisplayMetrics metrics=new DisplayMetrics();metrics.setTo(resources.getDisplayMetrics());
         try{android.view.Display display=decorContext.getDisplay();if(display!=null)display.getRealMetrics(metrics);}catch(UnsupportedOperationException noDisplay){/* JVM/application contexts have no display. */}
