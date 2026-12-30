@@ -2,6 +2,7 @@ package patches.maps.gearslip;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
@@ -11,6 +12,7 @@ import android.content.ContextWrapper;
 import android.content.res.Resources;
 import android.os.Looper;
 import android.view.View;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -323,9 +325,12 @@ public final class BydSearchBatteryTest {
                 labels.addView(sub);
             }
             TextView dur = new TextView(wrapped);
+            dur.setSingleLine(true);
+            dur.setMaxLines(1);
             dur.setText(rows[i][2]);
             row.addView(labels, new LinearLayout.LayoutParams(500, 120));
-            row.addView(dur, new LinearLayout.LayoutParams(120, 120));
+            row.addView(dur, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 120));
             recentList.addView(row, new LinearLayout.LayoutParams(620, 120));
             durations[i] = dur;
         }
@@ -341,11 +346,13 @@ public final class BydSearchBatteryTest {
         assertFalse("Misplaced floating battery chip must never appear on Recent screen", BydVehicle.isCarChipVisible());
         for (int i = 0; i < durations.length; i++) {
             String rendered = durations[i].getText().toString();
-            assertTrue("Expected duration + newline + ~XX% for " + rows[i][0] + ", got: " + rendered,
-                    rendered.matches(rows[i][2] + "\\n~[0-9]+%"));
+            assertTrue("Expected inline duration + bullet + ~XX% for " + rows[i][0] + ", got: " + rendered,
+                    rendered.matches(rows[i][2] + " • ~[0-9]+%"));
+            assertEquals("Recent row duration must stay single-line for " + rows[i][0],
+                    1, durations[i].getMaxLines());
         }
-        assertEquals("62% with 310km => 40km costs 8% => ~54%", "27 min\n~54%", durations[0].getText().toString());
-        assertEquals("62% with 310km => 2km costs ~0% => ~62%", "1 min\n~62%", durations[3].getText().toString());
+        assertEquals("62% with 310km => 40km costs 8% => ~54%", "27 min • ~54%", durations[0].getText().toString());
+        assertEquals("62% with 310km => 2km costs ~0% => ~62%", "1 min • ~62%", durations[3].getText().toString());
         assertEquals(0.0, BydVehicle.travelledKm(), 0.0001);
 
         // When navigation status_card_view becomes visible, the ETA badge still renders.
@@ -363,5 +370,195 @@ public final class BydSearchBatteryTest {
         assertEquals(105.26, BydVehicle.lookupPlaceCoordinates("jl. sudirman")[1], 0.0001);
         assertEquals(-5.42, BydVehicle.lookupPlaceCoordinates("bandar lampung")[0], 0.0001);
         assertEquals(-5.42, BydVehicle.lookupPlaceCoordinates("Jl. Sudirm...")[0], 0.0001);
+    }
+
+    @Test
+    public void routePreviewCardUsesPlaceTitleNotPoisonedCityOrButtonDistance() {
+        BydVehicle.locationOverrideForTesting = new double[]{0.0, 0.0};
+        // 40 km road equivalent => ~54% at 62% / 310 km.
+        double lat = (40.0 / 1.25) / 111.195;
+        BydVehicle.recordCarPlace(new FakeRfz("Work", "Bandar Lampung City", "", lat, 0.0));
+
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        Map<Integer, String> names = new HashMap<>();
+        int menuFrameId = 0x7f990701;
+        names.put(menuFrameId, "menu_frame_view");
+        Resources orig = activity.getResources();
+        Resources res = new Resources(activity.getAssets(), orig.getDisplayMetrics(), orig.getConfiguration()) {
+            @Override public String getResourceEntryName(int id) {
+                return names.containsKey(id) ? names.get(id) : super.getResourceEntryName(id);
+            }
+        };
+        Context wrapped = new ContextWrapper(activity) {
+            @Override public Resources getResources() { return res; }
+        };
+
+        // First, decorate a nearby row with a generic city subtitle and a Start button.
+        LinearLayout nearbyRow = new LinearLayout(wrapped);
+        nearbyRow.setOrientation(LinearLayout.VERTICAL);
+        TextView nearbyTitle = new TextView(wrapped);
+        nearbyTitle.setText("Nearby Shop");
+        TextView nearbyCity = new TextView(wrapped);
+        nearbyCity.setText("Bandar Lampung City");
+        Button nearbyStart = new Button(wrapped);
+        nearbyStart.setText("Start");
+        TextView nearbyDist = new TextView(wrapped);
+        nearbyDist.setText("0.5 km");
+        nearbyRow.addView(nearbyTitle);
+        nearbyRow.addView(nearbyCity);
+        nearbyRow.addView(nearbyStart);
+        nearbyRow.addView(nearbyDist);
+        FrameLayout nearbyRoot = new FrameLayout(wrapped);
+        nearbyRoot.addView(nearbyRow);
+        activity.setContentView(nearbyRoot, new FrameLayout.LayoutParams(600, 300));
+        nearbyRoot.measure(
+                View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY));
+        nearbyRoot.layout(0, 0, 600, 300);
+        shadowOf(Looper.getMainLooper()).idle();
+
+        BydVehicle.decorateDistanceTextView(nearbyDist, wrapped);
+        assertEquals(0.5, BydVehicle.lookupPlaceDistanceKm("Nearby Shop"), 0.001);
+        assertNull("City subtitle must not be cached as a destination distance",
+                BydVehicle.lookupPlaceDistanceKm("Bandar Lampung City"));
+        assertNull("Button label must not be cached as a destination distance",
+                BydVehicle.lookupPlaceDistanceKm("Start"));
+
+        // Even if a city distance is explicitly poisoned, Work (primary title) wins over it.
+        BydVehicle.recordPlaceDistanceKm("Bandar Lampung City", 0.5);
+
+        // Narrow card: "28 min · 8:58 am • ~54%" overflows card width and wraps cleanly.
+        FrameLayout narrowRoot = new FrameLayout(wrapped);
+        FrameLayout narrowMenu = new FrameLayout(wrapped);
+        narrowMenu.setId(menuFrameId);
+        LinearLayout narrowCard = new LinearLayout(wrapped);
+        narrowCard.setOrientation(LinearLayout.VERTICAL);
+        TextView nTitle = new TextView(wrapped);
+        nTitle.setText("Work");
+        TextView nCity = new TextView(wrapped);
+        nCity.setText("Bandar Lampung City");
+        TextView nEta = new TextView(wrapped);
+        nEta.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 32f);
+        nEta.setSingleLine(true);
+        nEta.setMaxLines(1);
+        nEta.setText("28 min · 8:58 am");
+        Button nStart = new Button(wrapped);
+        nStart.setText("Start");
+        narrowCard.addView(nTitle, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        narrowCard.addView(nCity, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        narrowCard.addView(nEta, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        narrowCard.addView(nStart, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        narrowMenu.addView(narrowCard, new FrameLayout.LayoutParams(260, 260));
+        narrowRoot.addView(narrowMenu, new FrameLayout.LayoutParams(260, 260));
+        activity.setContentView(narrowRoot, new FrameLayout.LayoutParams(1200, 600));
+        narrowRoot.measure(
+                View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY));
+        narrowRoot.layout(0, 0, 1200, 600);
+        shadowOf(Looper.getMainLooper()).idle();
+
+        float candidateW = nEta.getPaint().measureText("28 min · 8:58 am • ~54%");
+        assertTrue("Expected candidate to overflow 260px card, measured=" + candidateW, candidateW > 260f);
+        BydVehicle.setCarSurface(narrowRoot);
+        assertEquals("28 min · 8:58 am\n~54%", nEta.getText().toString());
+        assertEquals(2, nEta.getMaxLines());
+
+        // Wide card: "28 min · 8:58 am • ~54%" fits inline on a single line.
+        FrameLayout wideRoot = new FrameLayout(wrapped);
+        FrameLayout wideMenu = new FrameLayout(wrapped);
+        wideMenu.setId(menuFrameId);
+        LinearLayout wideCard = new LinearLayout(wrapped);
+        wideCard.setOrientation(LinearLayout.VERTICAL);
+        TextView wTitle = new TextView(wrapped);
+        wTitle.setText("Work");
+        TextView wCity = new TextView(wrapped);
+        wCity.setText("Bandar Lampung City");
+        TextView wEta = new TextView(wrapped);
+        wEta.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 24f);
+        wEta.setSingleLine(true);
+        wEta.setMaxLines(1);
+        wEta.setText("28 min · 8:58 am");
+        Button wStart = new Button(wrapped);
+        wStart.setText("Start");
+        wideCard.addView(wTitle, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        wideCard.addView(wCity, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        wideCard.addView(wEta, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        wideCard.addView(wStart, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        wideMenu.addView(wideCard, new FrameLayout.LayoutParams(600, 260));
+        wideRoot.addView(wideMenu, new FrameLayout.LayoutParams(600, 260));
+        activity.setContentView(wideRoot, new FrameLayout.LayoutParams(1200, 600));
+        wideRoot.measure(
+                View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY));
+        wideRoot.layout(0, 0, 1200, 600);
+        shadowOf(Looper.getMainLooper()).idle();
+
+        BydVehicle.setCarSurface(wideRoot);
+        assertEquals("28 min · 8:58 am • ~54%", wEta.getText().toString());
+        assertEquals(1, wEta.getMaxLines());
+    }
+
+    @Test
+    public void multiRowLinearLayoutDoesNotLeakDistanceAcrossRows() {
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        Map<Integer, String> names = new HashMap<>();
+        int cardId = 0x7f990801;
+        names.put(cardId, "main_suggested_destinations_card");
+        Resources orig = activity.getResources();
+        Resources res = new Resources(activity.getAssets(), orig.getDisplayMetrics(), orig.getConfiguration()) {
+            @Override public String getResourceEntryName(int id) {
+                return names.containsKey(id) ? names.get(id) : super.getResourceEntryName(id);
+            }
+        };
+        Context wrapped = new ContextWrapper(activity) {
+            @Override public Resources getResources() { return res; }
+        };
+
+        FrameLayout root = new FrameLayout(wrapped);
+        FrameLayout suggestedCard = new FrameLayout(wrapped);
+        suggestedCard.setId(cardId);
+        LinearLayout container = new LinearLayout(wrapped);
+        container.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout row1 = new LinearLayout(wrapped);
+        row1.setOrientation(LinearLayout.VERTICAL);
+        TextView r1Title = new TextView(wrapped);
+        r1Title.setText("Near Cafe");
+        TextView r1Sub = new TextView(wrapped);
+        r1Sub.setText("5 min · 1.0 km");
+        row1.addView(r1Title);
+        row1.addView(r1Sub);
+
+        LinearLayout row2 = new LinearLayout(wrapped);
+        row2.setOrientation(LinearLayout.VERTICAL);
+        TextView r2Title = new TextView(wrapped);
+        r2Title.setText("Far Mall");
+        TextView r2Sub = new TextView(wrapped);
+        r2Sub.setText("25 min · 40 km");
+        row2.addView(r2Title);
+        row2.addView(r2Sub);
+
+        container.addView(row1);
+        container.addView(row2);
+        suggestedCard.addView(container);
+        root.addView(suggestedCard);
+        activity.setContentView(root, new FrameLayout.LayoutParams(600, 400));
+        root.measure(
+                View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, 600, 400);
+        shadowOf(Looper.getMainLooper()).idle();
+
+        BydVehicle.paintCar(root);
+        assertEquals(1.0, BydVehicle.lookupPlaceDistanceKm("Near Cafe"), 0.001);
+        assertEquals(40.0, BydVehicle.lookupPlaceDistanceKm("Far Mall"), 0.001);
     }
 }

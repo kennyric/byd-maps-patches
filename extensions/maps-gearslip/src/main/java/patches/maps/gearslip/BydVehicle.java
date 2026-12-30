@@ -825,7 +825,7 @@ public final class BydVehicle {
     static void recordPlaceDistanceKm(String label, double km) {
         if (!Double.isFinite(km) || km < 0.0 || km > MAX_SEARCH_DISTANCE_KM) return;
         String key = normalizePlaceKey(label);
-        if (key.isEmpty() || looksLikeDuration(key)) return;
+        if (key.isEmpty() || looksLikeDuration(key) || findSearchDistance(key) != null) return;
         PLACE_DISTANCES_KM.put(key, km);
     }
 
@@ -1100,12 +1100,41 @@ public final class BydVehicle {
         return false;
     }
 
-    private static java.util.List<String> collectRowSiblingTexts(TextView tv) {
+    private static boolean hasOtherMatchingRowMetric(
+            android.view.ViewGroup group, View exclude, boolean lookingForDistance) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child == exclude || !child.isShown()) continue;
+            if (child instanceof TextView
+                    && !(child instanceof android.widget.EditText)
+                    && !(child instanceof android.widget.Button)) {
+                CharSequence cleaned = stripBadgeSpans(((TextView) child).getText());
+                if (cleaned != null) {
+                    String s = cleaned.toString().trim();
+                    if (!s.isEmpty()) {
+                        if (lookingForDistance ? findSearchDistance(s) != null : looksLikeDuration(s)) {
+                            return true;
+                        }
+                    }
+                }
+            } else if (child instanceof android.view.ViewGroup) {
+                if (hasOtherMatchingRowMetric((android.view.ViewGroup) child, exclude, lookingForDistance)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static java.util.List<String> collectRowSiblingTexts(TextView tv, boolean lookingForDistance) {
         android.view.View row = null;
         android.view.ViewParent current = tv.getParent();
         for (int level = 0; level < 3 && current instanceof android.view.ViewGroup; level++) {
             android.view.ViewGroup parent = (android.view.ViewGroup) current;
-            if (isAbsOrRecyclerView(parent) || isCarSearchList(parent)) break;
+            if (isAbsOrRecyclerView(parent) || isCarSearchList(parent)
+                    || hasOtherMatchingRowMetric(parent, tv, lookingForDistance)) {
+                break;
+            }
             row = parent;
             current = parent.getParent();
         }
@@ -1120,7 +1149,9 @@ public final class BydVehicle {
         for (int i = 0; i < group.getChildCount(); i++) {
             View child = group.getChildAt(i);
             if (child == exclude || !child.isShown()) continue;
-            if (child instanceof TextView && !(child instanceof android.widget.EditText)) {
+            if (child instanceof TextView
+                    && !(child instanceof android.widget.EditText)
+                    && !(child instanceof android.widget.Button)) {
                 CharSequence cleaned = stripBadgeSpans(((TextView) child).getText());
                 if (cleaned != null) {
                     String s = cleaned.toString().trim();
@@ -1130,6 +1161,42 @@ public final class BydVehicle {
                 collectVisibleTexts((android.view.ViewGroup) child, exclude, out);
             }
         }
+    }
+
+    private static boolean shouldWrapDurationBadge(TextView tv, String baseStr, String badge) {
+        String candidate = baseStr + SUFFIX_TAIL + badge;
+        int innerW = tv.getWidth() - tv.getPaddingLeft() - tv.getPaddingRight();
+        android.view.ViewGroup.LayoutParams lp = tv.getLayoutParams();
+        boolean hasArrivalTime = TIME_PATTERN.matcher(baseStr).find();
+        if (hasArrivalTime) {
+            int available = innerW;
+            if (lp == null || lp.width == android.view.ViewGroup.LayoutParams.WRAP_CONTENT) {
+                View surface = carSurface == null ? null : carSurface.get();
+                View root = surface != null && surface.getWidth() > 0 ? surface : tv.getRootView();
+                int rootW = root == null ? 0 : root.getWidth();
+                View card = null;
+                android.view.ViewParent parent = tv.getParent();
+                for (int i = 0; i < 3 && parent instanceof android.view.ViewGroup; i++) {
+                    android.view.ViewGroup pg = (android.view.ViewGroup) parent;
+                    if (isCarSearchList(pg)) break;
+                    if (rootW > 0 && pg.getWidth() > rootW * 0.85f) break;
+                    if (pg.getWidth() > 0) card = pg;
+                    parent = pg.getParent();
+                }
+                if (card != null) {
+                    int[] cardAt = new int[2];
+                    int[] tvAt = new int[2];
+                    card.getLocationInWindow(cardAt);
+                    tv.getLocationInWindow(tvAt);
+                    int leftOffset = Math.max(0, tvAt[0] - cardAt[0]);
+                    int cardAvailable = card.getWidth() - leftOffset - card.getPaddingRight()
+                            - tv.getPaddingLeft() - tv.getPaddingRight();
+                    available = Math.max(available, cardAvailable);
+                }
+            }
+            return available > 0 && tv.getPaint().measureText(candidate) > available;
+        }
+        return lp != null && lp.width > 0 && innerW > 0 && tv.getPaint().measureText(candidate) > innerW;
     }
 
     /** Appends/updates a coloured destination battery badge after a distance or beneath a duration-only row. */
@@ -1164,11 +1231,11 @@ public final class BydVehicle {
         DistanceMatch match = findSearchDistance(baseStr);
         if (match == null) {
             if (looksLikeDuration(baseStr)) {
-                java.util.List<String> siblings = collectRowSiblingTexts(tv);
+                java.util.List<String> siblings = collectRowSiblingTexts(tv, false);
                 int arrival = -1;
                 boolean approximate = false;
-                double[] fallbackCoords = null;
                 for (String sibling : siblings) {
+                    if (looksLikeDuration(sibling) || findSearchDistance(sibling) != null) continue;
                     Double cachedKm = lookupPlaceDistanceKm(sibling);
                     if (cachedKm != null) {
                         int candidate = arrivalPercentForDistanceKm(cachedKm);
@@ -1178,17 +1245,20 @@ public final class BydVehicle {
                             break;
                         }
                     }
-                    if (fallbackCoords == null) {
-                        fallbackCoords = lookupPlaceCoordinates(sibling);
+                    double[] coords = lookupPlaceCoordinates(sibling);
+                    if (coords != null) {
+                        int candidate = arrivalPercentForLatLng(context, coords[0], coords[1]);
+                        if (candidate >= 0) {
+                            arrival = candidate;
+                            approximate = true;
+                            break;
+                        }
                     }
-                }
-                if (arrival < 0 && fallbackCoords != null) {
-                    arrival = arrivalPercentForLatLng(context, fallbackCoords[0], fallbackCoords[1]);
-                    approximate = true;
                 }
                 if (arrival >= 0) {
                     String badge = BydEtaText.formatSearchBattery(arrival, approximate);
-                    String inserted = "\n" + badge;
+                    String sep = shouldWrapDurationBadge(tv, baseStr, badge) ? "\n" : SUFFIX_TAIL;
+                    String inserted = sep + badge;
                     int color = socColor(tv, arrival);
                     int insertAt = baseStr.length();
                     int spanEnd = insertAt + inserted.length();
@@ -1205,12 +1275,14 @@ public final class BydVehicle {
                             return;
                         }
                     }
-                    tv.setSingleLine(false);
-                    tv.setMaxLines(2);
-                    android.view.ViewGroup.LayoutParams lp = tv.getLayoutParams();
-                    if (lp != null && lp.height > 0 && tv.getLineHeight() > 0 && lp.height < tv.getLineHeight() * 2) {
-                        lp.height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
-                        tv.setLayoutParams(lp);
+                    if ("\n".equals(sep)) {
+                        tv.setSingleLine(false);
+                        tv.setMaxLines(2);
+                        android.view.ViewGroup.LayoutParams lp = tv.getLayoutParams();
+                        if (lp != null && lp.height > 0 && tv.getLineHeight() > 0 && lp.height < tv.getLineHeight() * 2) {
+                            lp.height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+                            tv.setLayoutParams(lp);
+                        }
                     }
                     android.text.SpannableStringBuilder ssb = new android.text.SpannableStringBuilder(base);
                     ssb.append(inserted);
@@ -1235,9 +1307,12 @@ public final class BydVehicle {
             }
             return;
         }
-        // Cache exact road distance for sibling place titles/addresses so duration-only rows reuse it.
-        for (String sibling : collectRowSiblingTexts(tv)) {
+        // Cache exact road distance for the primary sibling title only so secondary subtitles
+        // (e.g. "Bandar Lampung City") never poison unrelated destinations.
+        for (String sibling : collectRowSiblingTexts(tv, true)) {
+            if (looksLikeDuration(sibling) || findSearchDistance(sibling) != null) continue;
             recordPlaceDistanceKm(sibling, match.km);
+            break;
         }
         int arrival = arrivalPercentForDistanceKm(match.km);
         if (arrival < 0) {
