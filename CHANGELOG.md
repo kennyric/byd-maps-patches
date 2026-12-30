@@ -1,3 +1,10 @@
+## [1.96.0-dev.7](https://github.com/kennyric/byd-maps-patches/compare/v1.96.0-dev.6...v1.96.0-dev.7) (2026-12-30)
+
+### 🐛 Bug Fixes
+
+* **Google Maps:** show battery badges on phone `Search here` → `Recent` rows (even on fresh phone launches without Android Auto and with Google accounts / microG) by hooking `Layhz;` (`RecentHistoryPlaceViewModelImpl`) to record coordinates and decorate `j()` on bind — appending on short titles and prepending on long titles so ellipsizing never cuts off the percentage ([7191bad](https://github.com/kennyric/byd-maps-patches/commit/7191bad1fa95893224be3eb38772efbacb78ccfe))
+* **Google Maps:** show battery badges on phone `Home` / `Work` alias chips above `Recent` by hooking `Layea;` to record coordinates and prepend the battery on `l()`, preferring cached exact road distances from typed searches ([7191bad](https://github.com/kennyric/byd-maps-patches/commit/7191bad1fa95893224be3eb38772efbacb78ccfe))
+
 ## [1.96.0-dev.6](https://github.com/kennyric/byd-maps-patches/compare/v1.96.0-dev.5...v1.96.0-dev.6) (2026-12-30)
 
 ### 🐛 Bug Fixes
