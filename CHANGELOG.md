@@ -1,3 +1,11 @@
+## [1.96.0-dev.3](https://github.com/kennyric/byd-maps-patches/compare/v1.96.0-dev.2...v1.96.0-dev.3) (2026-12-30)
+
+### 🐛 Bug Fixes
+
+* **Google Maps:** fix pinch-to-zoom IN getting extremely zoomed out during navigation by keeping pinch gestures open continuously and cancelling sub-slop jitter instead of firing two-finger tap zoom-outs ([3b7805f](https://github.com/kennyric/byd-maps-patches/commit/3b7805fc3a73b5d5e780583dc78681aad75d9032))
+* **Google Maps:** remove misplaced floating battery chip on Recent/Search lists by scoping the navigation ETA lookup strictly to `status_card_view` ([3b7805f](https://github.com/kennyric/byd-maps-patches/commit/3b7805fc3a73b5d5e780583dc78681aad75d9032))
+* **Google Maps:** show stacked arrival battery badges (`~XX%`) on duration-only Recent and Saved rows (`27 min`, `1 min`, etc.) by registering `Lrfz` place coordinates and caching exact road distances ([3b7805f](https://github.com/kennyric/byd-maps-patches/commit/3b7805fc3a73b5d5e780583dc78681aad75d9032))
+
 ## [1.96.0-dev.2](https://github.com/kennyric/byd-maps-patches/compare/v1.96.0-dev.1...v1.96.0-dev.2) (2026-12-29)
 
 ### ✨ New Features
