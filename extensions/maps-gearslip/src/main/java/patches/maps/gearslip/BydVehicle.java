@@ -543,20 +543,45 @@ public final class BydVehicle {
         }
     }
 
+    static boolean isCarChipVisible() {
+        TextView chip = carChip == null ? null : carChip.get();
+        return chip != null && chip.getVisibility() == View.VISIBLE;
+    }
+
+    private static View findByResourceName(View view, String targetName) {
+        if (view == null || targetName == null) return null;
+        if (targetName.equals(NativeOccupiedAreas.name(view))) return view;
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = findByResourceName(group.getChildAt(i), targetName);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
     /**
-     * Finds the active-navigation ETA text in the bottom half of the car surface so search lists
-     * and route-preview cards (which sit in the upper half) never get matched.
+     * Finds the active-navigation ETA text inside {@code status_card_view} when present, or falls
+     * back to the bottom half of the car surface (skipping search/recents lists) for synthetic trees.
      */
     private static TextView findEtaInBottomCard(View root) {
         int height = root.getHeight();
         if (height <= 0) return null;
+        View statusCard = findByResourceName(root, "status_card_view");
+        if (statusCard != null) {
+            if (!statusCard.isShown()) return null;
+            return findDurationBelow(statusCard, Integer.MIN_VALUE, false);
+        }
         int[] rootAt = new int[2];
         root.getLocationInWindow(rootAt);
-        return findDurationBelow(root, rootAt[1] + Math.round(height * 0.55f));
+        return findDurationBelow(root, rootAt[1] + Math.round(height * 0.55f), true);
     }
 
-    private static TextView findDurationBelow(View view, int minWindowY) {
-        if (view instanceof TextView && view.isShown()) {
+    private static TextView findDurationBelow(View view, int minWindowY, boolean skipSearchLists) {
+        if (view == null || !view.isShown()) return null;
+        if (skipSearchLists && isCarSearchList(view)) return null;
+        if (view instanceof TextView) {
             CharSequence text = ((TextView) view).getText();
             if (text != null) {
                 String s = text.toString();
@@ -572,7 +597,7 @@ public final class BydVehicle {
         if (view instanceof android.view.ViewGroup) {
             android.view.ViewGroup group = (android.view.ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) {
-                TextView found = findDurationBelow(group.getChildAt(i), minWindowY);
+                TextView found = findDurationBelow(group.getChildAt(i), minWindowY, skipSearchLists);
                 if (found != null) return found;
             }
         }
@@ -758,15 +783,126 @@ public final class BydVehicle {
 
     private static final double ROAD_DETOUR_FACTOR = 1.25;
     private static final double MAX_SEARCH_DISTANCE_KM = 50_000.0;
+    private static final int MAX_PLACE_CACHE = 256;
+    private static final java.util.Map<String, double[]> PLACE_COORDS =
+            java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<String, double[]>(64, 0.75f, true) {
+                @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, double[]> eldest) {
+                    return size() > MAX_PLACE_CACHE;
+                }
+            });
+    private static final java.util.Map<String, Double> PLACE_DISTANCES_KM =
+            java.util.Collections.synchronizedMap(new java.util.LinkedHashMap<String, Double>(64, 0.75f, true) {
+                @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, Double> eldest) {
+                    return size() > MAX_PLACE_CACHE;
+                }
+            });
     private static final String[] CAR_SEARCH_LIST_IDS = {
         "navigation_search_results_list",
         "enroute_search_result_list",
         "destination_input_keyboard_search_results_view",
         "destination_input_recent_place_list_view",
+        "destination_input_saved_place_category_list_view",
+        "destination_input_list_parent_frame_view",
         "main_suggested_destinations_card",
         "suggested_destinations_list",
         "menu_frame_view",
     };
+
+    private static String normalizePlaceKey(String raw) {
+        return raw == null ? "" : raw.trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    static void recordPlaceCoordinates(String label, double lat, double lng) {
+        if (!Double.isFinite(lat) || !Double.isFinite(lng)
+                || Math.abs(lat) > 90.0 || Math.abs(lng) > 180.0) {
+            return;
+        }
+        String key = normalizePlaceKey(label);
+        if (key.isEmpty()) return;
+        PLACE_COORDS.put(key, new double[]{lat, lng});
+    }
+
+    static void recordPlaceDistanceKm(String label, double km) {
+        if (!Double.isFinite(km) || km < 0.0 || km > MAX_SEARCH_DISTANCE_KM) return;
+        String key = normalizePlaceKey(label);
+        if (key.isEmpty() || looksLikeDuration(key)) return;
+        PLACE_DISTANCES_KM.put(key, km);
+    }
+
+    /** Registers a Maps car place (Lrfz) by reading its j() coordinates and a/b/c labels reflectively. */
+    public static void recordCarPlace(Object rfz) {
+        if (rfz == null) return;
+        try {
+            Object latLng = rfz.getClass().getMethod("j").invoke(rfz);
+            if (latLng == null) return;
+            Object rawLat = readField(latLng, "a");
+            Object rawLng = readField(latLng, "b");
+            if (!(rawLat instanceof Double) || !(rawLng instanceof Double)) return;
+            double lat = (Double) rawLat;
+            double lng = (Double) rawLng;
+            for (String fieldName : new String[]{"a", "b", "c"}) {
+                Object value = readField(rfz, fieldName);
+                if (value instanceof String && !((String) value).trim().isEmpty()) {
+                    recordPlaceCoordinates((String) value, lat, lng);
+                }
+            }
+        } catch (Exception unavailable) {
+            // Place metadata is optional; never disrupt Maps' own place construction.
+        }
+    }
+
+    private static Object readField(Object target, String name) {
+        for (Class<?> type = target.getClass(); type != null; type = type.getSuperclass()) {
+            try {
+                java.lang.reflect.Field field = type.getDeclaredField(name);
+                field.setAccessible(true);
+                return field.get(target);
+            } catch (NoSuchFieldException ignored) {
+                // Keep walking superclasses.
+            } catch (IllegalAccessException | RuntimeException denied) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    static double[] lookupPlaceCoordinates(String label) {
+        String key = normalizePlaceKey(label);
+        if (key.isEmpty()) return null;
+        synchronized (PLACE_COORDS) {
+            double[] exact = PLACE_COORDS.get(key);
+            if (exact != null) return exact;
+            String prefix = stripEllipsis(key);
+            if (prefix != null && prefix.length() >= 4) {
+                for (java.util.Map.Entry<String, double[]> entry : PLACE_COORDS.entrySet()) {
+                    if (entry.getKey().startsWith(prefix)) return entry.getValue();
+                }
+            }
+        }
+        return null;
+    }
+
+    static Double lookupPlaceDistanceKm(String label) {
+        String key = normalizePlaceKey(label);
+        if (key.isEmpty()) return null;
+        synchronized (PLACE_DISTANCES_KM) {
+            Double exact = PLACE_DISTANCES_KM.get(key);
+            if (exact != null) return exact;
+            String prefix = stripEllipsis(key);
+            if (prefix != null && prefix.length() >= 4) {
+                for (java.util.Map.Entry<String, Double> entry : PLACE_DISTANCES_KM.entrySet()) {
+                    if (entry.getKey().startsWith(prefix)) return entry.getValue();
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String stripEllipsis(String value) {
+        if (value.endsWith("...")) return value.substring(0, value.length() - 3).trim();
+        if (value.endsWith("\u2026")) return value.substring(0, value.length() - 1).trim();
+        return null;
+    }
     private static final String[] PHONE_SEARCH_CONTAINER_IDS = {
         "typed_suggest_container",
         "search_list_layout",
@@ -849,6 +985,16 @@ public final class BydVehicle {
             if (Build.VERSION.SDK_INT >= 31) providers.add("fused");
             providers.add(android.location.LocationManager.NETWORK_PROVIDER);
             providers.add(android.location.LocationManager.PASSIVE_PROVIDER);
+            try {
+                java.util.List<String> allProviders = manager.getProviders(false);
+                if (allProviders != null) {
+                    for (String p : allProviders) {
+                        if (p != null && !providers.contains(p)) providers.add(p);
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // Fall back to the standard provider list.
+            }
             long now = System.currentTimeMillis();
             android.location.Location bestFresh = null;
             android.location.Location bestAny = null;
@@ -945,7 +1091,48 @@ public final class BydVehicle {
         return ssb;
     }
 
-    /** Appends/updates a coloured destination battery badge immediately after the distance in {@code tv}. */
+    private static boolean isAbsOrRecyclerView(View view) {
+        if (view instanceof android.widget.AbsListView || view instanceof android.widget.ScrollView) return true;
+        for (Class<?> type = view.getClass(); type != null && type != View.class; type = type.getSuperclass()) {
+            String name = type.getName();
+            if (name.endsWith("RecyclerView") || name.endsWith("NestedScrollView")) return true;
+        }
+        return false;
+    }
+
+    private static java.util.List<String> collectRowSiblingTexts(TextView tv) {
+        android.view.View row = null;
+        android.view.ViewParent current = tv.getParent();
+        for (int level = 0; level < 3 && current instanceof android.view.ViewGroup; level++) {
+            android.view.ViewGroup parent = (android.view.ViewGroup) current;
+            if (isAbsOrRecyclerView(parent) || isCarSearchList(parent)) break;
+            row = parent;
+            current = parent.getParent();
+        }
+        if (!(row instanceof android.view.ViewGroup)) return java.util.Collections.emptyList();
+        java.util.List<String> siblings = new java.util.ArrayList<>();
+        collectVisibleTexts((android.view.ViewGroup) row, tv, siblings);
+        return siblings;
+    }
+
+    private static void collectVisibleTexts(
+            android.view.ViewGroup group, View exclude, java.util.List<String> out) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child == exclude || !child.isShown()) continue;
+            if (child instanceof TextView && !(child instanceof android.widget.EditText)) {
+                CharSequence cleaned = stripBadgeSpans(((TextView) child).getText());
+                if (cleaned != null) {
+                    String s = cleaned.toString().trim();
+                    if (!s.isEmpty()) out.add(s);
+                }
+            } else if (child instanceof android.view.ViewGroup) {
+                collectVisibleTexts((android.view.ViewGroup) child, exclude, out);
+            }
+        }
+    }
+
+    /** Appends/updates a coloured destination battery badge after a distance or beneath a duration-only row. */
     static void decorateDistanceTextView(TextView tv, Context context) {
         if (tv == null || tv instanceof android.widget.EditText || !tv.isShown()) return;
         CharSequence raw = tv.getText();
@@ -976,6 +1163,68 @@ public final class BydVehicle {
         String baseStr = base.toString();
         DistanceMatch match = findSearchDistance(baseStr);
         if (match == null) {
+            if (looksLikeDuration(baseStr)) {
+                java.util.List<String> siblings = collectRowSiblingTexts(tv);
+                int arrival = -1;
+                boolean approximate = false;
+                double[] fallbackCoords = null;
+                for (String sibling : siblings) {
+                    Double cachedKm = lookupPlaceDistanceKm(sibling);
+                    if (cachedKm != null) {
+                        int candidate = arrivalPercentForDistanceKm(cachedKm);
+                        if (candidate >= 0) {
+                            arrival = candidate;
+                            approximate = false;
+                            break;
+                        }
+                    }
+                    if (fallbackCoords == null) {
+                        fallbackCoords = lookupPlaceCoordinates(sibling);
+                    }
+                }
+                if (arrival < 0 && fallbackCoords != null) {
+                    arrival = arrivalPercentForLatLng(context, fallbackCoords[0], fallbackCoords[1]);
+                    approximate = true;
+                }
+                if (arrival >= 0) {
+                    String badge = BydEtaText.formatSearchBattery(arrival, approximate);
+                    String inserted = "\n" + badge;
+                    int color = socColor(tv, arrival);
+                    int insertAt = baseStr.length();
+                    int spanEnd = insertAt + inserted.length();
+                    if (hadBadge && raw instanceof android.text.Spanned) {
+                        android.text.Spanned spanned = (android.text.Spanned) raw;
+                        BatteryBadgeSpan[] existing = spanned.getSpans(0, raw.length(), BatteryBadgeSpan.class);
+                        String expected = baseStr + inserted;
+                        if (existing != null && existing.length == 1
+                                && existing[0].getForegroundColor() == color
+                                && spanned.getSpanStart(existing[0]) == insertAt
+                                && spanned.getSpanEnd(existing[0]) == spanEnd
+                                && expected.equals(raw.toString())) {
+                            watchSearchTarget(tv);
+                            return;
+                        }
+                    }
+                    tv.setSingleLine(false);
+                    tv.setMaxLines(2);
+                    android.view.ViewGroup.LayoutParams lp = tv.getLayoutParams();
+                    if (lp != null && lp.height > 0 && tv.getLineHeight() > 0 && lp.height < tv.getLineHeight() * 2) {
+                        lp.height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+                        tv.setLayoutParams(lp);
+                    }
+                    android.text.SpannableStringBuilder ssb = new android.text.SpannableStringBuilder(base);
+                    ssb.append(inserted);
+                    ssb.setSpan(new BatteryBadgeSpan(color), insertAt, spanEnd, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    reapplying = true;
+                    try {
+                        tv.setText(ssb, TextView.BufferType.SPANNABLE);
+                    } finally {
+                        reapplying = false;
+                    }
+                    watchSearchTarget(tv);
+                    return;
+                }
+            }
             if (hadBadge) {
                 reapplying = true;
                 try {
@@ -985,6 +1234,10 @@ public final class BydVehicle {
                 }
             }
             return;
+        }
+        // Cache exact road distance for sibling place titles/addresses so duration-only rows reuse it.
+        for (String sibling : collectRowSiblingTexts(tv)) {
+            recordPlaceDistanceKm(sibling, match.km);
         }
         int arrival = arrivalPercentForDistanceKm(match.km);
         if (arrival < 0) {
@@ -1321,6 +1574,8 @@ public final class BydVehicle {
         lastRemainingForTrip = -1;
         showEstimateOverride = null;
         locationOverrideForTesting = null;
+        PLACE_COORDS.clear();
+        PLACE_DISTANCES_KM.clear();
     }
 
     /** Tests pin the toggle without Android prefs. */

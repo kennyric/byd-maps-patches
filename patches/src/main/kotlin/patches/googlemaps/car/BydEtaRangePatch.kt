@@ -88,6 +88,39 @@ val bydEtaRangePatch = bytecodePatch(
         onCreate.addInstructions(if (superInit < 0) 0 else superInit + 1, """
             invoke-static {p0}, Lpatches/maps/gearslip/BydVehicle;->attach(Landroid/content/Context;)V
         """)
+
+        // Register every car place (Recent, Saved, Search, Suggested) with its exact coordinates
+        // so duration-only rows ("27 min", "1 min") can still show an estimated arrival battery.
+        val place = mutableClassDefBy("Lrfz;")
+        if (place.methods.none { it.name == "j" && it.parameterTypes.isEmpty() && it.returnType == "Lbjpd;" }) {
+            throw PatchException("Maps' car place coordinate getter changed: Lrfz;->j()Lbjpd; is gone")
+        }
+        for (labelField in listOf("a", "b", "c")) {
+            if (place.fields.none { it.name == labelField && it.type == "Ljava/lang/String;" }) {
+                throw PatchException("Maps' car place label field changed: Lrfz;->$labelField is not a String")
+            }
+        }
+        val placeSites = listOf(
+            "<init>" to listOf("Lydj;", "Ljava/lang/String;", "Ljava/lang/String;", "Ljava/lang/String;", "Lolg;"),
+            "<init>" to listOf(
+                "Lydj;", "Ljava/lang/String;", "Ljava/lang/String;", "Ljava/lang/String;",
+                "Lolg;", "I", "Lcom/google/common/collect/ImmutableList;",
+            ),
+            "m" to listOf("Lolg;", "Landroid/content/Context;"),
+        )
+        for ((name, params) in placeSites) {
+            val method = place.methods.singleOrNull {
+                it.name == name && it.parameterTypes.map(CharSequence::toString) == params && it.returnType == "V"
+            } ?: throw PatchException("Maps' car place method changed: Lrfz;->$name($params)V is gone")
+            val returns = method.implementation!!.instructions.withIndex()
+                .filter { it.value.opcode == Opcode.RETURN_VOID }
+                .map { it.index }
+            for (index in returns.asReversed()) {
+                method.addInstructions(index, """
+                    invoke-static/range {p0 .. p0}, Lpatches/maps/gearslip/BydVehicle;->recordCarPlace(Ljava/lang/Object;)V
+                """)
+            }
+        }
     }
 }
 

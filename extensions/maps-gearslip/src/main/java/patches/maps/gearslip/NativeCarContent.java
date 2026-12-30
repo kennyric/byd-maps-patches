@@ -127,7 +127,14 @@ public final class NativeCarContent {
         List<Row> rows=new ArrayList<>();
         for(Object model:list(call(source,"d"))){
             String title=text(call(model,"h"));if(title.isEmpty())continue;
-            rows.add(new Row(title,texts(call(model,"i"),call(model,"g")),new Action(model,title,"j",-1,true)));
+            String address=text(call(model,"g"));
+            double[] coords=extractRecentLatLng(model);
+            if(coords!=null){
+                BydVehicle.recordPlaceCoordinates(title,coords[0],coords[1]);
+                if(!address.isEmpty())BydVehicle.recordPlaceCoordinates(address,coords[0],coords[1]);
+            }
+            rows.add(new Row(title,texts(call(model,"i"),call(model,"g")),new Action(model,title,"j",-1,true),
+                    coords==null?null:coords[0],coords==null?null:coords[1]));
         }
         return rows;
     }
@@ -135,7 +142,12 @@ public final class NativeCarContent {
         List<Row> rows=new ArrayList<>();
         for(Object model:list(call(source,"c"))){
             Object place=field(model,"a");String title=text(call(place,"e"));if(title.isEmpty())continue;
+            String subtitle=text(call(place,"d"));
             double[] coords=extractPlaceLatLng(place);
+            if(coords!=null){
+                BydVehicle.recordPlaceCoordinates(title,coords[0],coords[1]);
+                if(!subtitle.isEmpty())BydVehicle.recordPlaceCoordinates(subtitle,coords[0],coords[1]);
+            }
             rows.add(new Row(title,texts(call(place,"d")),new Action(model,title,"accept",18,true),
                     coords==null?null:coords[0],coords==null?null:coords[1]));
         }
@@ -147,6 +159,21 @@ public final class NativeCarContent {
             rows.add(new Row(title,Collections.emptyList(),new Action(footer,title,"accept",19,true)));
         }
         return rows;
+    }
+    private static double[] extractRecentLatLng(Object model){
+        try{
+            Object uiState=call(model,"n");
+            if(uiState==null)return null;
+            Object rfz=field(uiState,"f");
+            if(rfz==null)return null;
+            Object latLng=call(rfz,"j");
+            if(latLng==null)return null;
+            Object lat=field(latLng,"a"),lng=field(latLng,"b");
+            if(lat instanceof Double&&lng instanceof Double)return new double[]{(Double)lat,(Double)lng};
+        }catch(Exception unavailable){
+            // Stubbed or changed recent models may not expose coordinates.
+        }
+        return null;
     }
     private static double[] extractPlaceLatLng(Object place){
         try{

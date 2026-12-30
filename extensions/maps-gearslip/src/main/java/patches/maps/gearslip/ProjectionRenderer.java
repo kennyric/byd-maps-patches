@@ -86,10 +86,19 @@ public final class ProjectionRenderer {
     static final long HOST_START_MS = 600;
     /** Idle gap before closing a synthetic scroll gesture so slow panning stays one drag. */
     static final long END_SCROLL_MS = 200;
+    /** Idle gap before closing a synthetic pinch gesture so continuous zooming stays one pinch. */
+    static final long END_SCALE_MS = 200;
+    /** Minimum total span change (px) before treating a pinch as a zoom instead of cancelling jitter. */
+    static final float SCALE_SLOP_SPAN_PX = 48f;
     private float hostStartX, hostStartY;
     private long hostStartAt = Long.MIN_VALUE / 2;
     private float touchX, touchY;
+    private boolean scaling;
+    private float scaleFocusX, scaleFocusY, scaleRadius, scaleInitialRadius;
+    private boolean scaleMovedPastSlop;
+    private View testDecor;
     private final Runnable endScroll = () -> guard(this::finishTouch);
+    private final Runnable endScale = () -> guard(this::finishScale);
     private final Runnable bindTimeout = () -> fail(new IllegalStateException("Maps' native car service did not connect"));
     private final ServiceConnection connection = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
@@ -182,6 +191,7 @@ public final class ProjectionRenderer {
         telemetrySession(false);
         main.removeCallbacks(bindTimeout);
         main.removeCallbacks(endScroll);
+        main.removeCallbacks(endScale);
         releaseOverlays();
         try { destroySurface(); } catch (Exception error) { Log.w("MapsNativeCar", "Native car cleanup failed", error); }
         if (bound) {
@@ -384,6 +394,7 @@ public final class ProjectionRenderer {
     }
     public void scroll(float distanceX, float distanceY) {
         guard(() -> {
+            if (scaling) finishScale();
             if (downTime == 0) {
                 downTime = SystemClock.uptimeMillis();
                 float[] anchor = downTime - hostStartAt <= HOST_START_MS ? new float[]{hostStartX, hostStartY} : null;
@@ -522,17 +533,57 @@ public final class ProjectionRenderer {
     }
     public void scale(float focusX, float focusY, float factor) {
         guard(() -> {
-            if (!Float.isFinite(factor) || factor <= 0) return;
-            finishTouch();
-            downTime = SystemClock.uptimeMillis();
-            float radius = Math.min(width, height) / 8f;
-            twoPointers(MotionEvent.ACTION_DOWN, focusX, focusY, radius, 1);
-            twoPointers(MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), focusX, focusY, radius, 2);
-            twoPointers(MotionEvent.ACTION_MOVE, focusX, focusY, radius * factor, 2);
-            twoPointers(MotionEvent.ACTION_POINTER_UP | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), focusX, focusY, radius * factor, 2);
-            twoPointers(MotionEvent.ACTION_UP, focusX, focusY, radius * factor, 1);
-            downTime = 0;
+            if (!Float.isFinite(factor) || factor <= 0 || width <= 0 || height <= 0) return;
+            float clamped = Math.max(0.25f, Math.min(4.0f, factor));
+            if (!scaling) {
+                finishTouch();
+                View root = decor();
+                float fx = focusX, fy = focusY;
+                boolean usableFocus = Float.isFinite(fx) && Float.isFinite(fy)
+                        && fx >= 1 && fx <= width - 1 && fy >= 1 && fy <= height - 1;
+                if (usableFocus && root instanceof ViewGroup) {
+                    List<Rect> occupied = NativeOccupiedAreas.of((ViewGroup) root);
+                    if (containsPoint(occupied, fx, fy)) usableFocus = false;
+                }
+                if (!usableFocus) {
+                    float[] anchor = mapAnchor(root instanceof ViewGroup ? (ViewGroup) root : null, width, height);
+                    fx = anchor[0]; fy = anchor[1];
+                }
+                float initRadius = Math.max(120f, Math.min(width, height) * 0.30f);
+                downTime = SystemClock.uptimeMillis();
+                scaling = true;
+                scaleFocusX = fx; scaleFocusY = fy;
+                scaleInitialRadius = initRadius; scaleRadius = initRadius;
+                scaleMovedPastSlop = false;
+                twoPointers(MotionEvent.ACTION_DOWN, fx, fy, initRadius, 1);
+                twoPointers(MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), fx, fy, initRadius, 2);
+            }
+            float nextRadius = Math.max(40f, Math.min(Math.max(width, height) * 0.85f, scaleRadius * clamped));
+            if (!scaleMovedPastSlop && Math.abs(clamped - 1f) >= 0.25f) {
+                float slopRadius = scaleInitialRadius
+                        + Math.signum(nextRadius - scaleInitialRadius) * (SCALE_SLOP_SPAN_PX / 2f + 4f);
+                boolean between = (nextRadius > scaleInitialRadius && slopRadius > scaleInitialRadius && slopRadius < nextRadius)
+                        || (nextRadius < scaleInitialRadius && slopRadius < scaleInitialRadius && slopRadius > nextRadius);
+                if (between) {
+                    twoPointers(MotionEvent.ACTION_MOVE, scaleFocusX, scaleFocusY, slopRadius, 2);
+                }
+                twoPointers(MotionEvent.ACTION_MOVE, scaleFocusX, scaleFocusY, nextRadius, 2);
+                scaleMovedPastSlop = true;
+            } else {
+                twoPointers(MotionEvent.ACTION_MOVE, scaleFocusX, scaleFocusY, nextRadius, 2);
+                if (Math.abs(nextRadius - scaleInitialRadius) * 2f >= SCALE_SLOP_SPAN_PX) {
+                    scaleMovedPastSlop = true;
+                }
+            }
+            scaleRadius = nextRadius;
+            main.removeCallbacks(endScale);
+            main.postDelayed(endScale, END_SCALE_MS);
         });
+    }
+    void setTestDecor(View decor, int w, int h) {
+        testDecor = decor;
+        width = w;
+        height = h;
     }
 
     private ComponentName originalComponent() { return new ComponentName(service.getPackageName(), ORIGINAL); }
@@ -626,6 +677,7 @@ public final class ProjectionRenderer {
         catch(ReflectiveOperationException|RuntimeException error){Log.w("MapsNativeCar","Warning car surface unavailable",error);}
     }
     private View decor() throws Exception {
+        if (testDecor != null) return testDecor;
         if (!created || controller == null) return null;
         Object presentation = field(controller, "k");
         if (presentation == null) return null;
@@ -650,7 +702,20 @@ public final class ProjectionRenderer {
         if (root == null) return;
         BydVehicle.setCarSurface(root);
     }
+    private void finishScale() throws Exception {
+        main.removeCallbacks(endScale);
+        if (!scaling) return;
+        scaling = false;
+        if (!scaleMovedPastSlop) {
+            twoPointers(MotionEvent.ACTION_CANCEL, scaleFocusX, scaleFocusY, scaleRadius, 2);
+        } else {
+            twoPointers(MotionEvent.ACTION_POINTER_UP | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), scaleFocusX, scaleFocusY, scaleRadius, 2);
+            twoPointers(MotionEvent.ACTION_UP, scaleFocusX, scaleFocusY, scaleRadius, 1);
+        }
+        downTime = 0;
+    }
     private void finishTouch() throws Exception {
+        if (scaling) { finishScale(); return; }
         main.removeCallbacks(endScroll);
         if (downTime != 0) { touch(MotionEvent.ACTION_UP, touchX, touchY); downTime = 0; }
     }

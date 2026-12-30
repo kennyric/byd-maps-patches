@@ -246,4 +246,122 @@ public final class BydSearchBatteryTest {
         assertEquals("15 km\n59%", narrow.getText().toString());
         assertFalse(narrow.getMaxLines() == 1);
     }
+
+    public static final class FakeLatLng {
+        public final double a;
+        public final double b;
+        public FakeLatLng(double lat, double lng) { this.a = lat; this.b = lng; }
+    }
+
+    public static final class FakeRfz {
+        public final String a;
+        public final String b;
+        public final String c;
+        private final FakeLatLng coords;
+        public FakeRfz(String a, String b, String c, double lat, double lng) {
+            this.a = a; this.b = b; this.c = c; this.coords = new FakeLatLng(lat, lng);
+        }
+        public FakeLatLng j() { return coords; }
+    }
+
+    @Test
+    public void recentTabShowsBatteryOnDurationOnlyRowsAndNeverFloatsMisplacedChip() {
+        BydVehicle.locationOverrideForTesting = new double[]{0.0, 0.0};
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        Map<Integer, String> names = new HashMap<>();
+        int statusId = 0x7f990601;
+        int listId = 0x7f990602;
+        names.put(statusId, "status_card_view");
+        names.put(listId, "destination_input_recent_place_list_view");
+        Resources orig = activity.getResources();
+        Resources res = new Resources(activity.getAssets(), orig.getDisplayMetrics(), orig.getConfiguration()) {
+            @Override public String getResourceEntryName(int id) {
+                return names.containsKey(id) ? names.get(id) : super.getResourceEntryName(id);
+            }
+        };
+        Context wrapped = new ContextWrapper(activity) {
+            @Override public Resources getResources() { return res; }
+        };
+
+        FrameLayout root = new FrameLayout(wrapped);
+        FrameLayout statusCard = new FrameLayout(wrapped);
+        statusCard.setId(statusId);
+        statusCard.setVisibility(View.GONE);
+        TextView hiddenEta = new TextView(wrapped);
+        hiddenEta.setText("19 min");
+        statusCard.addView(hiddenEta);
+        root.addView(statusCard);
+
+        LinearLayout recentList = new LinearLayout(wrapped);
+        recentList.setId(listId);
+        recentList.setOrientation(LinearLayout.VERTICAL);
+
+        String[][] rows = {
+            {"Work", "Gereja Kristen Tritunggal", "27 min", "40"},
+            {"Mall Boemi Kedaton", "Jalan Teuku Umar", "21 min", "25"},
+            {"Mall Kartini", "Jalan Kartini", "22 min", "30"},
+            {"Campang Raya, Bandar Lampung City, Lampung", "", "1 min", "2"},
+            {"Bakmi B2 ko Gendut", "Jalan Wage Rudolf Supratman", "24 min", "35"},
+        };
+        TextView[] durations = new TextView[rows.length];
+        for (int i = 0; i < rows.length; i++) {
+            double km = Double.parseDouble(rows[i][3]);
+            // Use straight-line distance divided by 1.25 detour factor so arrival is exact.
+            double lat = (km / 1.25) / 111.195;
+            BydVehicle.recordCarPlace(new FakeRfz(rows[i][0], rows[i][1], "", lat, 0.0));
+
+            LinearLayout row = new LinearLayout(wrapped);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout labels = new LinearLayout(wrapped);
+            labels.setOrientation(LinearLayout.VERTICAL);
+            TextView title = new TextView(wrapped);
+            title.setText(rows[i][0]);
+            labels.addView(title);
+            if (!rows[i][1].isEmpty()) {
+                TextView sub = new TextView(wrapped);
+                sub.setText(rows[i][1]);
+                labels.addView(sub);
+            }
+            TextView dur = new TextView(wrapped);
+            dur.setText(rows[i][2]);
+            row.addView(labels, new LinearLayout.LayoutParams(500, 120));
+            row.addView(dur, new LinearLayout.LayoutParams(120, 120));
+            recentList.addView(row, new LinearLayout.LayoutParams(620, 120));
+            durations[i] = dur;
+        }
+        root.addView(recentList, new FrameLayout.LayoutParams(620, 600));
+        activity.setContentView(root, new FrameLayout.LayoutParams(1200, 600));
+        root.measure(
+                View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, 1200, 600);
+        shadowOf(Looper.getMainLooper()).idle();
+
+        BydVehicle.paintCar(root);
+        assertFalse("Misplaced floating battery chip must never appear on Recent screen", BydVehicle.isCarChipVisible());
+        for (int i = 0; i < durations.length; i++) {
+            String rendered = durations[i].getText().toString();
+            assertTrue("Expected duration + newline + ~XX% for " + rows[i][0] + ", got: " + rendered,
+                    rendered.matches(rows[i][2] + "\\n~[0-9]+%"));
+        }
+        assertEquals("62% with 310km => 40km costs 8% => ~54%", "27 min\n~54%", durations[0].getText().toString());
+        assertEquals("62% with 310km => 2km costs ~0% => ~62%", "1 min\n~62%", durations[3].getText().toString());
+        assertEquals(0.0, BydVehicle.travelledKm(), 0.0001);
+
+        // When navigation status_card_view becomes visible, the ETA badge still renders.
+        statusCard.setVisibility(View.VISIBLE);
+        root.layout(0, 0, 1200, 600);
+        BydVehicle.paintCar(root);
+        assertTrue("Expected car chip when status_card_view is visible", BydVehicle.isCarChipVisible());
+    }
+
+    @Test
+    public void recordCarPlaceIndexesAllLabelsFromRfz() {
+        FakeRfz place = new FakeRfz("Work", "Jl. Sudirman", "Bandar Lampung", -5.42, 105.26);
+        BydVehicle.recordCarPlace(place);
+        assertEquals(-5.42, BydVehicle.lookupPlaceCoordinates("work")[0], 0.0001);
+        assertEquals(105.26, BydVehicle.lookupPlaceCoordinates("jl. sudirman")[1], 0.0001);
+        assertEquals(-5.42, BydVehicle.lookupPlaceCoordinates("bandar lampung")[0], 0.0001);
+        assertEquals(-5.42, BydVehicle.lookupPlaceCoordinates("Jl. Sudirm...")[0], 0.0001);
+    }
 }
