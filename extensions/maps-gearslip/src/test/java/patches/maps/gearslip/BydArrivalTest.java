@@ -71,7 +71,7 @@ public class BydArrivalTest {
 
     @Test public void searchBatteryFormatsExactAndApproximateLabels() {
         assertEquals("59%", BydEtaText.formatSearchBattery(59, false));
-        assertEquals("~59%", BydEtaText.formatSearchBattery(59, true));
+        assertEquals("59%", BydEtaText.formatSearchBattery(59, true));
         assertEquals("", BydEtaText.formatSearchBattery(-1, true));
     }
 }

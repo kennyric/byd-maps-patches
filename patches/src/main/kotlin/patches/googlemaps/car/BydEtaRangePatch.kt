@@ -14,8 +14,10 @@ import org.w3c.dom.Element
 private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
 /** Read access to byd-open-remote's read-only vehicle provider; normal level, so install grants it. */
 private const val VEHICLE_PERMISSION = "com.bydopenremote.app.permission.READ_VEHICLE"
+/** Package visibility for detecting whether byd-open-remote is installed on Android 11+. */
+private const val VEHICLE_PACKAGE = "com.bydopenremote.app"
 
-/** Declares the provider's read permission, which Maps must hold to query the vehicle status. */
+/** Declares the provider's read permission and package query so Maps can read and detect byd-open-remote. */
 private val bydVehiclePermission = resourcePatch {
     execute {
         document("AndroidManifest.xml").use { doc ->
@@ -26,6 +28,20 @@ private val bydVehiclePermission = resourcePatch {
             if (!declared) {
                 root.appendChild(doc.createElement("uses-permission").apply {
                     setAttributeNS(ANDROID_NS, "android:name", VEHICLE_PERMISSION)
+                })
+            }
+            val queries = (0 until root.childNodes.length)
+                .map { root.childNodes.item(it) }
+                .filterIsInstance<Element>()
+                .firstOrNull { it.tagName == "queries" }
+                ?: doc.createElement("queries").also(root::appendChild)
+            val hasPackage = (0 until queries.childNodes.length)
+                .map { queries.childNodes.item(it) }
+                .filterIsInstance<Element>()
+                .any { it.tagName == "package" && it.getAttributeNS(ANDROID_NS, "name") == VEHICLE_PACKAGE }
+            if (!hasPackage) {
+                queries.appendChild(doc.createElement("package").apply {
+                    setAttributeNS(ANDROID_NS, "android:name", VEHICLE_PACKAGE)
                 })
             }
         }

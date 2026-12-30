@@ -148,9 +148,9 @@ public final class BydEtaText {
         return 6371.0 * c;
     }
 
-    /** Compact arrival battery label for search results, e.g. "59%" or "~59%". */
+    /** Compact arrival battery label for search results, e.g. "59%". */
     public static String formatSearchBattery(int arrivalPercent, boolean approximate) {
         if (arrivalPercent < 0) return "";
-        return (approximate ? "~" : "") + arrivalPercent + "%";
+        return arrivalPercent + "%";
     }
 }

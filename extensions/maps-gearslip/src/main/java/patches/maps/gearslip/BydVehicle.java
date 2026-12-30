@@ -172,6 +172,17 @@ public final class BydVehicle {
             new android.app.Application.ActivityLifecycleCallbacks() {
                 @Override public void onActivityResumed(android.app.Activity activity) {
                     resumed = new WeakReference<>(activity);
+                    if (!DEMO && !installPromptShownThisSession) {
+                        Handler handler = mainHandler != null ? mainHandler : new Handler(Looper.getMainLooper());
+                        final WeakReference<android.app.Activity> ref = new WeakReference<>(activity);
+                        handler.postDelayed(() -> {
+                            android.app.Activity current = resumed == null ? null : resumed.get();
+                            android.app.Activity target = ref.get();
+                            if (target != null && target == current) {
+                                maybeShowBydInstallPrompt(target);
+                            }
+                        }, 1200L);
+                    }
                 }
 
                 @Override public void onActivityPaused(android.app.Activity activity) {
@@ -905,11 +916,19 @@ public final class BydVehicle {
     }
     private static final String[] PHONE_SEARCH_CONTAINER_IDS = {
         "typed_suggest_container",
+        "below_search_omnibox_container",
         "search_list_layout",
         "navigation_search_results_list",
         "enroute_search_result_list",
         "suggested_destinations_list",
     };
+    private static volatile long lastHistoryFileMod = -1L;
+    private static volatile long lastSavedFileMod = -1L;
+    static final String PREF_INSTALL_PROMPT_DISMISSED = "byd_install_prompt_dismissed";
+    static final String BYD_APP_DOWNLOAD_URL = "https://github.com/kennyric/byd-open-remote/releases/latest";
+    private static volatile boolean installPromptShownThisSession;
+    /** Null in production; tests pin whether byd-open-remote is detected. */
+    static volatile Boolean bydAppInstalledOverrideForTesting;
     private static final java.util.WeakHashMap<TextView, Boolean> SEARCH_WATCHED = new java.util.WeakHashMap<>();
     /** Null in production; tests pin the device coordinates without Android location services. */
     static volatile double[] locationOverrideForTesting;
@@ -1129,7 +1148,7 @@ public final class BydVehicle {
     private static java.util.List<String> collectRowSiblingTexts(TextView tv, boolean lookingForDistance) {
         android.view.View row = null;
         android.view.ViewParent current = tv.getParent();
-        for (int level = 0; level < 3 && current instanceof android.view.ViewGroup; level++) {
+        for (int level = 0; level < 4 && current instanceof android.view.ViewGroup; level++) {
             android.view.ViewGroup parent = (android.view.ViewGroup) current;
             if (isAbsOrRecyclerView(parent) || isCarSearchList(parent)
                     || hasOtherMatchingRowMetric(parent, tv, lookingForDistance)) {
@@ -1163,8 +1182,19 @@ public final class BydVehicle {
         }
     }
 
+    private static int countLines(String value) {
+        if (value == null || value.isEmpty()) return 1;
+        int lines = 1;
+        for (int i = 0; i < value.length(); i++) {
+            if (value.charAt(i) == '\n') lines++;
+        }
+        return lines;
+    }
+
     private static boolean shouldWrapDurationBadge(TextView tv, String baseStr, String badge) {
-        String candidate = baseStr + SUFFIX_TAIL + badge;
+        int lastNl = baseStr.lastIndexOf('\n');
+        String lastLine = lastNl >= 0 ? baseStr.substring(lastNl + 1) : baseStr;
+        String candidate = lastLine + SUFFIX_TAIL + badge;
         int innerW = tv.getWidth() - tv.getPaddingLeft() - tv.getPaddingRight();
         android.view.ViewGroup.LayoutParams lp = tv.getLayoutParams();
         boolean hasArrivalTime = TIME_PATTERN.matcher(baseStr).find();
@@ -1276,10 +1306,16 @@ public final class BydVehicle {
                         }
                     }
                     if ("\n".equals(sep)) {
+                        int existingLines = countLines(baseStr);
+                        if (!hadBadge && tv.getLayout() != null) {
+                            existingLines = Math.max(existingLines, tv.getLayout().getLineCount());
+                        }
+                        int neededLines = Math.max(2, existingLines + 1);
+                        int prevMaxLines = tv.getMaxLines();
                         tv.setSingleLine(false);
-                        tv.setMaxLines(2);
+                        tv.setMaxLines(Math.max(prevMaxLines, neededLines));
                         android.view.ViewGroup.LayoutParams lp = tv.getLayoutParams();
-                        if (lp != null && lp.height > 0 && tv.getLineHeight() > 0 && lp.height < tv.getLineHeight() * 2) {
+                        if (lp != null && lp.height > 0 && tv.getLineHeight() > 0 && lp.height < tv.getLineHeight() * neededLines) {
                             lp.height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
                             tv.setLayoutParams(lp);
                         }
@@ -1404,6 +1440,7 @@ public final class BydVehicle {
             refresh(context);
             return;
         }
+        seedLocalPlaceCoordinates(context);
         walkCarSearch(root, context, excludeDuration, excludeArrival, chip, false);
     }
 
@@ -1496,46 +1533,344 @@ public final class BydVehicle {
         view.setText(ssb, TextView.BufferType.SPANNABLE);
     }
 
+    /** Reads ungoogled_history.json and ungoogled_saved.json when changed to seed place coordinates. */
+    static void seedLocalPlaceCoordinates(Context context) {
+        if (context == null) return;
+        try {
+            java.io.File filesDir = context.getFilesDir();
+            if (filesDir == null) return;
+            java.io.File historyFile = new java.io.File(filesDir, "ungoogled_history.json");
+            if (historyFile.exists()) {
+                long mod = historyFile.lastModified();
+                if (mod != lastHistoryFileMod) {
+                    lastHistoryFileMod = mod;
+                    org.json.JSONObject root = new org.json.JSONObject(readFileUtf8(historyFile));
+                    org.json.JSONArray places = root.optJSONArray("places");
+                    if (places != null) {
+                        for (int i = 0; i < places.length(); i++) {
+                            recordJsonPlace(places.optJSONObject(i), null);
+                        }
+                    }
+                }
+            }
+            java.io.File savedFile = new java.io.File(filesDir, "ungoogled_saved.json");
+            if (savedFile.exists()) {
+                long mod = savedFile.lastModified();
+                if (mod != lastSavedFileMod) {
+                    lastSavedFileMod = mod;
+                    org.json.JSONObject root = new org.json.JSONObject(readFileUtf8(savedFile));
+                    org.json.JSONArray places = root.optJSONArray("places");
+                    if (places != null) {
+                        for (int i = 0; i < places.length(); i++) {
+                            recordJsonPlace(places.optJSONObject(i), null);
+                        }
+                    }
+                    recordJsonPlace(root.optJSONObject("home"), "Home");
+                    recordJsonPlace(root.optJSONObject("work"), "Work");
+                    org.json.JSONArray labels = root.optJSONArray("labels");
+                    if (labels != null) {
+                        for (int i = 0; i < labels.length(); i++) {
+                            org.json.JSONObject entry = labels.optJSONObject(i);
+                            if (entry == null) continue;
+                            String label = entry.optString("label", "").trim();
+                            recordJsonPlace(entry.optJSONObject("place"), label.isEmpty() ? null : label);
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // Optional local stores; missing or malformed JSON must never affect Maps.
+        }
+    }
+
+    private static void recordJsonPlace(org.json.JSONObject obj, String alias) {
+        if (obj == null) return;
+        double lat = obj.optDouble("lat", Double.NaN);
+        double lng = obj.optDouble("lng", Double.NaN);
+        if (!Double.isFinite(lat) || !Double.isFinite(lng) || (lat == 0.0 && lng == 0.0)) return;
+        if (alias != null && !alias.isEmpty()) {
+            recordPlaceCoordinates(alias, lat, lng);
+        }
+        String name = obj.optString("name", "").trim();
+        if (!name.isEmpty()) {
+            recordPlaceCoordinates(name, lat, lng);
+        }
+    }
+
+    private static String readFileUtf8(java.io.File file) throws java.io.IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                out.write(buf, 0, n);
+            }
+        }
+        return new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private static boolean hasBadgeSpan(CharSequence text) {
+        if (!(text instanceof android.text.Spanned)) return false;
+        BatteryBadgeSpan[] spans = ((android.text.Spanned) text).getSpans(0, text.length(), BatteryBadgeSpan.class);
+        return spans != null && spans.length > 0;
+    }
+
+    private static int countVisibleTextViews(android.view.ViewGroup group) {
+        int count = 0;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (!child.isShown()) continue;
+            if (child instanceof TextView
+                    && !(child instanceof android.widget.EditText)
+                    && !(child instanceof android.widget.Button)) {
+                count++;
+            } else if (child instanceof android.view.ViewGroup) {
+                count += countVisibleTextViews((android.view.ViewGroup) child);
+            }
+        }
+        return count;
+    }
+
+    private static boolean hasOtherBadgeInRow(android.view.ViewGroup group, View exclude) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child == exclude || !child.isShown()) continue;
+            if (child instanceof TextView
+                    && !(child instanceof android.widget.EditText)
+                    && !(child instanceof android.widget.Button)) {
+                if (hasBadgeSpan(((TextView) child).getText())) return true;
+            } else if (child instanceof android.view.ViewGroup) {
+                if (hasOtherBadgeInRow((android.view.ViewGroup) child, exclude)) return true;
+            }
+        }
+        return false;
+    }
+
+    /** Fallback badge for phone Recent / zero-suggest rows that show only a place title (no km/min). */
+    static void decorateTitleTextView(TextView tv, Context context) {
+        if (tv == null || tv instanceof android.widget.EditText
+                || tv instanceof android.widget.Button || !tv.isShown()) return;
+        CharSequence raw = tv.getText();
+        CharSequence base = stripBadgeSpans(raw);
+        boolean hadBadge = base != raw;
+        if (!showEstimate(context) || (!DEMO && !fresh(timestamp, System.currentTimeMillis()))) {
+            if (hadBadge && base != null) {
+                reapplying = true;
+                try {
+                    tv.setText(base, TextView.BufferType.SPANNABLE);
+                } finally {
+                    reapplying = false;
+                }
+            }
+            return;
+        }
+        if (base == null || base.length() == 0) return;
+        String baseStr = base.toString().trim();
+        if (baseStr.isEmpty() || baseStr.contains(SUFFIX_TAIL)
+                || looksLikeDuration(baseStr) || findSearchDistance(baseStr) != null) {
+            return;
+        }
+        if (!"home".equalsIgnoreCase(baseStr) && !"work".equalsIgnoreCase(baseStr) && baseStr.length() < 4) {
+            return;
+        }
+        String lower = baseStr.toLowerCase(java.util.Locale.ROOT);
+        if (lower.startsWith("open") || lower.startsWith("closed")) return;
+        android.view.ViewGroup row = null;
+        android.view.ViewParent current = tv.getParent();
+        for (int level = 0; level < 3 && current instanceof android.view.ViewGroup; level++) {
+            android.view.ViewGroup parent = (android.view.ViewGroup) current;
+            if (isAbsOrRecyclerView(parent) || isCarSearchList(parent) || countVisibleTextViews(parent) > 4) {
+                break;
+            }
+            row = parent;
+            current = parent.getParent();
+        }
+        if (row != null) {
+            if (hasOtherMatchingRowMetric(row, tv, true)
+                    || hasOtherMatchingRowMetric(row, tv, false)
+                    || hasOtherBadgeInRow(row, tv)) {
+                return;
+            }
+        }
+        int arrival = -1;
+        boolean approximate = false;
+        Double cachedKm = lookupPlaceDistanceKm(baseStr);
+        if (cachedKm != null) {
+            arrival = arrivalPercentForDistanceKm(cachedKm);
+        }
+        if (arrival < 0) {
+            double[] coords = lookupPlaceCoordinates(baseStr);
+            if (coords != null) {
+                arrival = arrivalPercentForLatLng(context, coords[0], coords[1]);
+                approximate = true;
+            }
+        }
+        if (arrival < 0) return;
+        String inserted = SUFFIX_TAIL + BydEtaText.formatSearchBattery(arrival, approximate);
+        int color = socColor(tv, arrival);
+        int insertAt = base.length();
+        int spanEnd = insertAt + inserted.length();
+        if (hadBadge && raw instanceof android.text.Spanned) {
+            android.text.Spanned spanned = (android.text.Spanned) raw;
+            BatteryBadgeSpan[] existing = spanned.getSpans(0, raw.length(), BatteryBadgeSpan.class);
+            String expected = base.toString() + inserted;
+            if (existing != null && existing.length == 1
+                    && existing[0].getForegroundColor() == color
+                    && spanned.getSpanStart(existing[0]) == insertAt
+                    && spanned.getSpanEnd(existing[0]) == spanEnd
+                    && expected.equals(raw.toString())) {
+                return;
+            }
+        }
+        android.text.SpannableStringBuilder ssb = new android.text.SpannableStringBuilder(base);
+        ssb.append(inserted);
+        ssb.setSpan(new BatteryBadgeSpan(color), insertAt, spanEnd, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        reapplying = true;
+        try {
+            tv.setText(ssb, TextView.BufferType.SPANNABLE);
+        } finally {
+            reapplying = false;
+        }
+    }
+
     /** Decorates phone search bar autocomplete suggestions and search result lists with destination battery. */
     static void paintPhoneSearchResults(android.app.Activity activity) {
         if (activity == null) return;
         int navLabelId = activity.getResources().getIdentifier(
                 "navigation_time_remaining_label", "id", activity.getPackageName());
         View navLabel = navLabelId == 0 ? null : activity.findViewById(navLabelId);
+        int omniboxEditId = activity.getResources().getIdentifier(
+                "search_omnibox_edit_text", "id", activity.getPackageName());
+        View omniboxEdit = omniboxEditId == 0 ? null : activity.findViewById(omniboxEditId);
+        int omniboxContainerId = activity.getResources().getIdentifier(
+                "search_omnibox_container", "id", activity.getPackageName());
+        View omniboxContainer = omniboxContainerId == 0 ? null : activity.findViewById(omniboxContainerId);
+        int fullscreensId = activity.getResources().getIdentifier(
+                "fullscreens_group", "id", activity.getPackageName());
+        View fullscreens = fullscreensId == 0 ? null : activity.findViewById(fullscreensId);
+        boolean searchBarOpen = omniboxEdit != null && omniboxEdit.isShown();
         if (!showEstimate(activity)) {
             for (String name : PHONE_SEARCH_CONTAINER_IDS) {
                 int id = activity.getResources().getIdentifier(name, "id", activity.getPackageName());
                 if (id == 0) continue;
                 View container = activity.findViewById(id);
-                if (container != null) stripSearchBadgesInTree(container, navLabel, null, null);
+                if (container != null) stripSearchBadgesInTree(container, navLabel, omniboxContainer, null);
             }
+            if (fullscreens != null) stripSearchBadgesInTree(fullscreens, navLabel, omniboxContainer, null);
             return;
         }
         if (!DEMO && !fresh(timestamp, System.currentTimeMillis())) {
             refresh(activity.getApplicationContext());
             return;
         }
+        seedLocalPlaceCoordinates(activity);
         for (String name : PHONE_SEARCH_CONTAINER_IDS) {
             int id = activity.getResources().getIdentifier(name, "id", activity.getPackageName());
             if (id == 0) continue;
             View container = activity.findViewById(id);
             if (container == null || !container.isShown()) continue;
-            walkPhoneSearch(container, activity, navLabel);
+            walkPhoneSearch(container, activity, navLabel, omniboxContainer, searchBarOpen);
+        }
+        if (searchBarOpen && fullscreens != null && fullscreens.isShown()) {
+            walkPhoneSearch(fullscreens, activity, navLabel, omniboxContainer, true);
         }
     }
 
-    private static void walkPhoneSearch(View view, Context context, View navLabel) {
-        if (view == null || view == navLabel || !view.isShown()) return;
+    private static void walkPhoneSearch(
+            View view, Context context, View navLabel, View excludeContainer, boolean allowTitleFallback) {
+        if (view == null || view == navLabel || view == excludeContainer || !view.isShown()) return;
         if (view instanceof TextView) {
-            decorateDistanceTextView((TextView) view, context);
+            TextView tv = (TextView) view;
+            decorateDistanceTextView(tv, context);
+            if (allowTitleFallback && !hasBadgeSpan(tv.getText())) {
+                decorateTitleTextView(tv, context);
+            }
             return;
         }
         if (view instanceof android.view.ViewGroup) {
             android.view.ViewGroup group = (android.view.ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) {
-                walkPhoneSearch(group.getChildAt(i), context, navLabel);
+                walkPhoneSearch(group.getChildAt(i), context, navLabel, excludeContainer, allowTitleFallback);
             }
         }
+    }
+
+    static boolean isBydAppInstalled(Context context) {
+        Boolean override = bydAppInstalledOverrideForTesting;
+        if (override != null) return override;
+        if (context == null) return true;
+        try {
+            android.content.pm.PackageManager pm = context.getPackageManager();
+            if (pm == null) return true;
+            try {
+                return pm.getPackageInfo(AUTHORITY_PACKAGE, 0) != null;
+            } catch (android.content.pm.PackageManager.NameNotFoundException missing) {
+                return pm.resolveContentProvider(AUTHORITY, 0) != null;
+            }
+        } catch (RuntimeException unavailable) {
+            return true;
+        }
+    }
+
+    static boolean isInstallPromptDismissed(Context context) {
+        if (context == null) return false;
+        try {
+            return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getBoolean(PREF_INSTALL_PROMPT_DISMISSED, false);
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
+    }
+
+    static void setInstallPromptDismissed(Context context, boolean dismissed) {
+        if (context == null) return;
+        try {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(PREF_INSTALL_PROMPT_DISMISSED, dismissed)
+                    .apply();
+        } catch (RuntimeException ignored) {
+            // Non-critical preference write.
+        }
+    }
+
+    /** Prompts the user on startup when BYD Open Remote is missing, unless dismissed. */
+    static android.app.AlertDialog maybeShowBydInstallPrompt(android.app.Activity activity) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()
+                || DEMO || installPromptShownThisSession
+                || isInstallPromptDismissed(activity)
+                || isBydAppInstalled(activity)) {
+            return null;
+        }
+        installPromptShownThisSession = true;
+        android.app.AlertDialog.Builder builder;
+        try {
+            builder = new android.app.AlertDialog.Builder(
+                    activity, android.R.style.Theme_DeviceDefault_Dialog_Alert);
+        } catch (RuntimeException fallback) {
+            builder = new android.app.AlertDialog.Builder(activity);
+        }
+        android.app.AlertDialog dialog = builder
+                .setTitle("BYD Open Remote not installed")
+                .setMessage("BYD Open Remote is required to show live BYD battery estimates "
+                        + "in Google Maps and Android Auto.\n\nDownload the APK from GitHub:\n"
+                        + BYD_APP_DOWNLOAD_URL)
+                .setPositiveButton("Download", (d, which) -> {
+                    try {
+                        activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(BYD_APP_DOWNLOAD_URL)));
+                    } catch (RuntimeException ignored) {
+                        // No browser installed or intent refused.
+                    }
+                })
+                .setNeutralButton("Never show again", (d, which) -> setInstallPromptDismissed(activity, true))
+                .setNegativeButton("Dismiss", (d, which) -> { })
+                .create();
+        try {
+            dialog.show();
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+        return dialog;
     }
 
     private static int socColor(TextView card, int level) {
@@ -1649,6 +1984,10 @@ public final class BydVehicle {
         lastRemainingForTrip = -1;
         showEstimateOverride = null;
         locationOverrideForTesting = null;
+        installPromptShownThisSession = false;
+        bydAppInstalledOverrideForTesting = null;
+        lastHistoryFileMod = -1L;
+        lastSavedFileMod = -1L;
         PLACE_COORDS.clear();
         PLACE_DISTANCES_KM.clear();
     }
