@@ -1,3 +1,9 @@
+## [1.96.0-dev.8](https://github.com/kennyric/byd-maps-patches/compare/v1.96.0-dev.7...v1.96.0-dev.8) (2026-12-30)
+
+### 🐛 Bug Fixes
+
+* **Google Maps:** show arrival battery on phone Directions summaries (`26 min (13 km)`) regardless of which slider or bottom-sheet container Maps 26.44 uses by scanning `android.R.id.content` with `walkPhoneDirections` (leaving mode tabs and buttons untouched) ([df88d84](https://github.com/kennyric/byd-maps-patches/commit/df88d8498966acaa1dcd4734f96b26f963c7ed05))
+
 ## [1.96.0-dev.7](https://github.com/kennyric/byd-maps-patches/compare/v1.96.0-dev.6...v1.96.0-dev.7) (2026-12-30)
 
 ### 🐛 Bug Fixes
