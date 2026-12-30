@@ -1,3 +1,11 @@
+## [1.96.0-dev.6](https://github.com/kennyric/byd-maps-patches/compare/v1.96.0-dev.5...v1.96.0-dev.6) (2026-12-30)
+
+### 🐛 Bug Fixes
+
+* **Google Maps:** fix Android Auto route preview cards (e.g. `Bakmi B2 ko Gendut`) missing the battery badge by matching truncated cached titles bidirectionally and falling back across a single-destination `menu_frame_view` when the ETA footer is separate from the scrollable title header ([9020b26](https://github.com/kennyric/byd-maps-patches/commit/9020b26c206e0caae11e398d577a7a6a0ab157c0))
+* **Google Maps:** fix phone Directions sheet (`25 min (11 km)`) missing the battery badge by scanning phone Directions bottom-sheet containers for distance-bearing text only (leaving mode tabs untouched) and inserting after the closing parenthesis ([9020b26](https://github.com/kennyric/byd-maps-patches/commit/9020b26c206e0caae11e398d577a7a6a0ab157c0))
+* **Google Maps:** fix phone `Search here` → `Recent` missing badges by checking both `search_omnibox_edit_text` and `search_omnibox_text_box`, scanning `android.R.id.content` when open, and splitting multi-row containers in `decorateTitleTextView` so adjacent 2-line rows do not suppress each other ([9020b26](https://github.com/kennyric/byd-maps-patches/commit/9020b26c206e0caae11e398d577a7a6a0ab157c0))
+
 ## [1.96.0-dev.5](https://github.com/kennyric/byd-maps-patches/compare/v1.96.0-dev.4...v1.96.0-dev.5) (2026-12-30)
 
 ### ✨ New Features
