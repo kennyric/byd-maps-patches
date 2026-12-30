@@ -1,3 +1,10 @@
+## [1.96.0-dev.4](https://github.com/kennyric/byd-maps-patches/compare/v1.96.0-dev.3...v1.96.0-dev.4) (2026-12-30)
+
+### 🐛 Bug Fixes
+
+* **Google Maps:** fix route preview card showing current battery instead of arrival estimate by excluding `Button` views and multi-row containers from sibling matching, caching exact distances for the primary title only, and stopping sibling scanning once the primary title resolves ([80e7bd0](https://github.com/kennyric/byd-maps-patches/commit/80e7bd042973bae162ef59da05315b090850cf04))
+* **Google Maps:** fix vertical clipping on Recent and Saved rows by formatting duration-only badges inline (`28 min • ~52%`, keeping `maxLines = 1`) and wrapping only when a fixed-width view or a route preview with arrival time overflows its available width ([80e7bd0](https://github.com/kennyric/byd-maps-patches/commit/80e7bd042973bae162ef59da05315b090850cf04))
+
 ## [1.96.0-dev.3](https://github.com/kennyric/byd-maps-patches/compare/v1.96.0-dev.2...v1.96.0-dev.3) (2026-12-30)
 
 ### 🐛 Bug Fixes
