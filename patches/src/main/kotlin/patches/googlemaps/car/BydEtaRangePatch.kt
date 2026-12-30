@@ -6,6 +6,7 @@ import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patcher.patch.resourcePatch
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import org.ungoogled.patches.shared.Constants.COMPATIBILITY_MAPS
@@ -137,6 +138,76 @@ val bydEtaRangePatch = bytecodePatch(
                 """)
             }
         }
+
+        // Hook phone Recent History place ViewModel (Layhz;, RecentHistoryPlaceViewModelImpl)
+        // so every phone Recent row carries its destination battery immediately on bind.
+        val recentVm = mutableClassDefBy("Layhz;")
+        for ((fieldName, fieldType) in listOf(
+            "c" to "Layhe;",
+            "d" to "Ljava/lang/String;",
+            "g" to "Ljava/lang/String;",
+            "h" to "Ljava/lang/CharSequence;",
+        )) {
+            if (recentVm.fields.none { it.name == fieldName && it.type == fieldType }) {
+                throw PatchException("Maps' phone recent VM field changed: Layhz;->$fieldName is not $fieldType")
+            }
+        }
+        val recentCtor = recentVm.methods.singleOrNull {
+            it.name == "<init>" &&
+                it.parameterTypes.firstOrNull()?.toString() == "Layhe;" &&
+                it.parameterTypes.lastOrNull()?.toString() == "Landroid/content/Context;"
+        } ?: throw PatchException("Maps' phone recent VM constructor changed: Layhz;-><init>(Layhe;...Context;)V is gone")
+        val recentReturns = recentCtor.implementation!!.instructions.withIndex()
+            .filter { it.value.opcode == Opcode.RETURN_VOID }
+            .map { it.index }
+        for (index in recentReturns.asReversed()) {
+            recentCtor.addInstructions(index, """
+                invoke-static/range {p0 .. p0}, Lpatches/maps/gearslip/BydVehicle;->recordPhoneRecentPlace(Ljava/lang/Object;)V
+            """)
+        }
+        val recentTitle = recentVm.methods.singleOrNull {
+            it.name == "j" && it.parameterTypes.isEmpty() && it.returnType == "Ljava/lang/CharSequence;"
+        } ?: throw PatchException("Maps' phone recent VM title getter changed: Layhz;->j()CharSequence; is gone")
+        val recentTitleReturns = recentTitle.implementation!!.instructions.withIndex()
+            .filter { it.value.opcode == Opcode.RETURN_OBJECT }
+            .map { it.index to (it.value as OneRegisterInstruction).registerA }
+        for ((index, reg) in recentTitleReturns.asReversed()) {
+            recentTitle.addInstructions(index, """
+                invoke-static {p0, v$reg}, Lpatches/maps/gearslip/BydVehicle;->decoratePhoneRecentTitle(Ljava/lang/Object;Ljava/lang/CharSequence;)Ljava/lang/CharSequence;
+                move-result-object v$reg
+            """)
+        }
+
+        // Hook phone Home/Work alias chip ViewModel (Layea;) so the chips above Recent show battery.
+        val aliasVm = mutableClassDefBy("Layea;")
+        for ((fieldName, fieldType) in listOf(
+            "e" to "Laqyb;",
+            "j" to "Ljava/lang/String;",
+            "k" to "Ljava/lang/CharSequence;",
+        )) {
+            if (aliasVm.fields.none { it.name == fieldName && it.type == fieldType }) {
+                throw PatchException("Maps' phone alias VM field changed: Layea;->$fieldName is not $fieldType")
+            }
+        }
+        val aliasCtor = aliasVm.methods.singleOrNull {
+            it.name == "<init>" && it.parameterTypes.any { p -> p.toString() == "Laqyb;" }
+        } ?: throw PatchException("Maps' phone alias VM constructor changed: Layea;-><init>(...Laqyb;...)V is gone")
+        val aliasReturns = aliasCtor.implementation!!.instructions.withIndex()
+            .filter { it.value.opcode == Opcode.RETURN_VOID }
+            .map { it.index }
+        for (index in aliasReturns.asReversed()) {
+            aliasCtor.addInstructions(index, """
+                invoke-static/range {p0 .. p0}, Lpatches/maps/gearslip/BydVehicle;->recordPhoneAliasPlace(Ljava/lang/Object;)V
+            """)
+        }
+        val aliasSub = aliasVm.methods.singleOrNull {
+            it.name == "l" && it.parameterTypes.isEmpty() && it.returnType == "Ljava/lang/CharSequence;"
+        } ?: throw PatchException("Maps' phone alias VM subtitle getter changed: Layea;->l()CharSequence; is gone")
+        aliasSub.addInstructions(0, """
+            invoke-static {p0}, Lpatches/maps/gearslip/BydVehicle;->decoratePhoneAliasSubtitle(Ljava/lang/Object;)Ljava/lang/CharSequence;
+            move-result-object p0
+            return-object p0
+        """)
     }
 }
 

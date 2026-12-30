@@ -1061,4 +1061,96 @@ public final class BydSearchBatteryTest {
             savedFile.delete();
         }
     }
+
+    public static final class FakeCjle {
+        public final double c;
+        public final double d;
+        public FakeCjle(double lat, double lng) { this.c = lat; this.d = lng; }
+    }
+
+    public static final class FakeCjkz {
+        public final FakeCjle h;
+        public FakeCjkz(FakeCjle latLng) { this.h = latLng; }
+    }
+
+    public static final class FakeCjky {
+        public final FakeCjkz d;
+        public FakeCjky(FakeCjkz detail) { this.d = detail; }
+    }
+
+    public static final class FakeLayhe {
+        public final FakeCjky b;
+        public FakeLayhe(FakeCjky proto) { this.b = proto; }
+    }
+
+    public static final class FakeRecentVm {
+        public final FakeLayhe c;
+        public final String d;
+        public final String g;
+        public final CharSequence h;
+        public FakeRecentVm(double lat, double lng, String d, String g, CharSequence h) {
+            this.c = new FakeLayhe(new FakeCjky(new FakeCjkz(new FakeCjle(lat, lng))));
+            this.d = d;
+            this.g = g;
+            this.h = h;
+        }
+    }
+
+    public static final class FakeAqyb {
+        public final FakeLatLng e;
+        public FakeAqyb(double lat, double lng) { this.e = new FakeLatLng(lat, lng); }
+    }
+
+    public static final class FakeAliasVm {
+        public final FakeAqyb e;
+        public final String j;
+        public final CharSequence k;
+        public FakeAliasVm(double lat, double lng, String j, CharSequence k) {
+            this.e = new FakeAqyb(lat, lng);
+            this.j = j;
+            this.k = k;
+        }
+    }
+
+    @Test
+    public void phoneRecentViewModelRecordsCoordsAndDecoratesShortAndLongTitles() {
+        BydVehicle.contextOverrideForTesting = context;
+        BydVehicle.locationOverrideForTesting = new double[]{0.0, 0.0};
+        // 40 km road equivalent => 54% at 62% / 310 km; 2 km => 62%.
+        double farLat = (40.0 / 1.25) / 111.195;
+        double nearLat = (2.0 / 1.25) / 111.195;
+
+        FakeRecentVm shortVm = new FakeRecentVm(farLat, 0.0, "Mall Kartini", "Mall Kartini", "Jalan Kartini");
+        BydVehicle.recordPhoneRecentPlace(shortVm);
+        CharSequence shortResult = BydVehicle.decoratePhoneRecentTitle(shortVm, "Mall Kartini");
+        assertEquals("Mall Kartini • 54%", shortResult.toString());
+        // Idempotent on second call.
+        assertEquals("Mall Kartini • 54%",
+                BydVehicle.decoratePhoneRecentTitle(shortVm, shortResult).toString());
+
+        String longTitle = "Campang Raya, Bandar Lampung City, Lampung";
+        FakeRecentVm longVm = new FakeRecentVm(nearLat, 0.0, "", "", longTitle);
+        BydVehicle.recordPhoneRecentPlace(longVm);
+        CharSequence longResult = BydVehicle.decoratePhoneRecentTitle(longVm, longTitle);
+        assertEquals("62% • " + longTitle, longResult.toString());
+
+        // Disabled estimate leaves title untouched.
+        BydVehicle.setShowEstimateForTesting(false);
+        assertEquals("Mall Kartini", BydVehicle.decoratePhoneRecentTitle(shortVm, "Mall Kartini").toString());
+    }
+
+    @Test
+    public void phoneAliasViewModelRecordsCoordsAndPrependsBatteryOnSubtitle() {
+        BydVehicle.contextOverrideForTesting = context;
+        BydVehicle.locationOverrideForTesting = new double[]{0.0, 0.0};
+        double farLat = (40.0 / 1.25) / 111.195;
+
+        FakeAliasVm workVm = new FakeAliasVm(farLat, 0.0, "Work", "Gereja Kri...");
+        BydVehicle.recordPhoneAliasPlace(workVm);
+        assertEquals("54% • Gereja Kri...", BydVehicle.decoratePhoneAliasSubtitle(workVm).toString());
+
+        // Exact road distance cached from typed search (7.0 km => 62 - round(7/5) = 61%) overrides coordinate estimate.
+        BydVehicle.recordPlaceDistanceKm("Work", 7.0);
+        assertEquals("61% • Gereja Kri...", BydVehicle.decoratePhoneAliasSubtitle(workVm).toString());
+    }
 }

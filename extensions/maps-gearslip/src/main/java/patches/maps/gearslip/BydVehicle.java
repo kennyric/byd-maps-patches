@@ -112,7 +112,13 @@ public final class BydVehicle {
      * Maps has no Context at the card binder, and this hook must not depend on a separate startup
      * patch. {@code ActivityThread.currentApplication()} is the process-wide Application.
      */
+    static volatile Context contextOverrideForTesting;
+    private static final java.util.Map<Object, double[]> PHONE_VM_COORDS =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
     private static Context appContext() {
+        Context override = contextOverrideForTesting;
+        if (override != null) return override;
         try {
             Class<?> thread = Class.forName("android.app.ActivityThread");
             Object application = thread.getMethod("currentApplication").invoke(null);
@@ -859,6 +865,184 @@ public final class BydVehicle {
             }
         } catch (Exception unavailable) {
             // Place metadata is optional; never disrupt Maps' own place construction.
+        }
+    }
+
+    /** Registers a phone Recent History ViewModel (Layhz;) by reading c.b.d.h.{c,d} coordinates. */
+    public static void recordPhoneRecentPlace(Object viewModel) {
+        if (viewModel == null) return;
+        try {
+            Object entry = readField(viewModel, "c");
+            Object proto = entry == null ? null : readField(entry, "b");
+            Object detail = proto == null ? null : readField(proto, "d");
+            Object latLng = detail == null ? null : readField(detail, "h");
+            if (latLng == null) return;
+            Object rawLat = readField(latLng, "c");
+            Object rawLng = readField(latLng, "d");
+            if (!(rawLat instanceof Double) || !(rawLng instanceof Double)) return;
+            double lat = (Double) rawLat;
+            double lng = (Double) rawLng;
+            if (!Double.isFinite(lat) || !Double.isFinite(lng)
+                    || Math.abs(lat) > 90.0 || Math.abs(lng) > 180.0
+                    || (lat == 0.0 && lng == 0.0)) {
+                return;
+            }
+            PHONE_VM_COORDS.put(viewModel, new double[]{lat, lng});
+            Object rawD = readField(viewModel, "d");
+            Object rawG = readField(viewModel, "g");
+            boolean recorded = false;
+            if (rawD instanceof String && !((String) rawD).trim().isEmpty()) {
+                recordPlaceCoordinates((String) rawD, lat, lng);
+                recorded = true;
+            }
+            if (rawG instanceof String && !((String) rawG).trim().isEmpty()) {
+                recordPlaceCoordinates((String) rawG, lat, lng);
+                recorded = true;
+            }
+            if (!recorded) {
+                Object rawH = readField(viewModel, "h");
+                if (rawH instanceof CharSequence && rawH.toString().trim().length() > 0) {
+                    recordPlaceCoordinates(rawH.toString(), lat, lng);
+                }
+            }
+        } catch (Exception unavailable) {
+            // Optional phone place metadata; never disrupt Maps' own ViewModel construction.
+        }
+    }
+
+    /** Registers a phone Home/Work alias chip ViewModel (Layea;) by reading e.e.{a,b} coordinates. */
+    public static void recordPhoneAliasPlace(Object viewModel) {
+        if (viewModel == null) return;
+        try {
+            Object alias = readField(viewModel, "e");
+            Object latLng = alias == null ? null : readField(alias, "e");
+            if (latLng == null) return;
+            Object rawLat = readField(latLng, "a");
+            Object rawLng = readField(latLng, "b");
+            if (!(rawLat instanceof Double) || !(rawLng instanceof Double)) return;
+            double lat = (Double) rawLat;
+            double lng = (Double) rawLng;
+            if (!Double.isFinite(lat) || !Double.isFinite(lng)
+                    || Math.abs(lat) > 90.0 || Math.abs(lng) > 180.0
+                    || (lat == 0.0 && lng == 0.0)) {
+                return;
+            }
+            PHONE_VM_COORDS.put(viewModel, new double[]{lat, lng});
+            Object rawName = readField(viewModel, "j");
+            if (rawName instanceof String && !((String) rawName).trim().isEmpty()) {
+                recordPlaceCoordinates((String) rawName, lat, lng);
+            }
+        } catch (Exception unavailable) {
+            // Optional alias metadata; never disrupt Maps' own ViewModel construction.
+        }
+    }
+
+    private static int socColorForContext(Context context, int level) {
+        boolean night = context != null
+                && context.getResources() != null
+                && context.getResources().getConfiguration() != null
+                && (context.getResources().getConfiguration().uiMode
+                        & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                        == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        if (night) return level >= 30 ? 0xFFA8DAB5 : level >= 15 ? 0xFFFDD663 : 0xFFF28B82;
+        return level >= 30 ? 0xFF137333 : level >= 15 ? 0xFFB06000 : 0xFFC5221F;
+    }
+
+    /** Decorates a phone Recent History row title (Layhz;->j()) with the destination battery. */
+    public static CharSequence decoratePhoneRecentTitle(Object viewModel, CharSequence title) {
+        if (title == null || title.length() == 0) return title;
+        String text = title.toString();
+        if (hasBadgeSpan(title) || text.contains(SUFFIX_TAIL)) return title;
+        try {
+            Context ctx = appContext();
+            if (!showEstimate(ctx) || (!DEMO && !fresh(timestamp, System.currentTimeMillis()))) {
+                return title;
+            }
+            int arrival = -1;
+            boolean approximate = false;
+            Double cachedKm = lookupPlaceDistanceKm(text);
+            if (cachedKm != null) {
+                arrival = arrivalPercentForDistanceKm(cachedKm);
+            }
+            if (arrival < 0) {
+                double[] coords = viewModel == null ? null : PHONE_VM_COORDS.get(viewModel);
+                if (coords == null) coords = lookupPlaceCoordinates(text);
+                if (coords != null) {
+                    arrival = arrivalPercentForLatLng(ctx, coords[0], coords[1]);
+                    approximate = true;
+                }
+            }
+            if (arrival < 0) return title;
+            String badge = BydEtaText.formatSearchBattery(arrival, approximate);
+            int color = socColorForContext(ctx, arrival);
+            android.text.SpannableStringBuilder ssb;
+            if (text.trim().length() > 26) {
+                String prefix = badge + SUFFIX_TAIL;
+                ssb = new android.text.SpannableStringBuilder(prefix);
+                ssb.append(title);
+                ssb.setSpan(new BatteryBadgeSpan(color), 0, prefix.length(),
+                        android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            } else {
+                ssb = new android.text.SpannableStringBuilder(title);
+                int start = ssb.length();
+                ssb.append(SUFFIX_TAIL).append(badge);
+                ssb.setSpan(new BatteryBadgeSpan(color), start, ssb.length(),
+                        android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            return ssb;
+        } catch (RuntimeException ignored) {
+            return title;
+        }
+    }
+
+    /** Decorates a phone Home/Work alias chip subtitle (Layea;->l()) by prepending the battery. */
+    public static CharSequence decoratePhoneAliasSubtitle(Object viewModel) {
+        if (viewModel == null) return "";
+        Object rawSub = readField(viewModel, "k");
+        CharSequence subtitle = rawSub instanceof CharSequence ? (CharSequence) rawSub : "";
+        try {
+            if (hasBadgeSpan(subtitle) || subtitle.toString().contains(SUFFIX_TAIL)) return subtitle;
+            Context ctx = appContext();
+            if (!showEstimate(ctx) || (!DEMO && !fresh(timestamp, System.currentTimeMillis()))) {
+                return subtitle;
+            }
+            Object rawName = readField(viewModel, "j");
+            String aliasName = rawName instanceof String ? (String) rawName : "";
+            int arrival = -1;
+            boolean approximate = false;
+            if (!aliasName.isEmpty()) {
+                Double cachedKm = lookupPlaceDistanceKm(aliasName);
+                if (cachedKm != null) {
+                    arrival = arrivalPercentForDistanceKm(cachedKm);
+                }
+            }
+            if (arrival < 0) {
+                double[] coords = PHONE_VM_COORDS.get(viewModel);
+                if (coords == null && !aliasName.isEmpty()) {
+                    coords = lookupPlaceCoordinates(aliasName);
+                }
+                if (coords != null) {
+                    arrival = arrivalPercentForLatLng(ctx, coords[0], coords[1]);
+                    approximate = true;
+                }
+            }
+            if (arrival < 0) return subtitle;
+            String badge = BydEtaText.formatSearchBattery(arrival, approximate);
+            int color = socColorForContext(ctx, arrival);
+            if (subtitle.length() == 0) {
+                android.text.SpannableStringBuilder ssb = new android.text.SpannableStringBuilder(badge);
+                ssb.setSpan(new BatteryBadgeSpan(color), 0, ssb.length(),
+                        android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                return ssb;
+            }
+            String prefix = badge + SUFFIX_TAIL;
+            android.text.SpannableStringBuilder ssb = new android.text.SpannableStringBuilder(prefix);
+            ssb.append(subtitle);
+            ssb.setSpan(new BatteryBadgeSpan(color), 0, prefix.length(),
+                    android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            return ssb;
+        } catch (RuntimeException ignored) {
+            return subtitle;
         }
     }
 
@@ -2114,12 +2298,14 @@ public final class BydVehicle {
         lastRemainingForTrip = -1;
         showEstimateOverride = null;
         locationOverrideForTesting = null;
+        contextOverrideForTesting = null;
         installPromptShownThisSession = false;
         bydAppInstalledOverrideForTesting = null;
         lastHistoryFileMod = -1L;
         lastSavedFileMod = -1L;
         PLACE_COORDS.clear();
         PLACE_DISTANCES_KM.clear();
+        PHONE_VM_COORDS.clear();
     }
 
     /** Tests pin the toggle without Android prefs. */
