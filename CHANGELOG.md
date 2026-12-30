@@ -1,3 +1,15 @@
+## [1.96.0-dev.5](https://github.com/kennyric/byd-maps-patches/compare/v1.96.0-dev.4...v1.96.0-dev.5) (2026-12-30)
+
+### ✨ New Features
+
+* **Google Maps:** add a startup prompt when BYD Open Remote is not detected, linking to the GitHub latest release with **Download**, **Dismiss**, and **Never show again** buttons (plus `<queries>` package visibility for `com.bydopenremote.app`) ([0556b40](https://github.com/kennyric/byd-maps-patches/commit/0556b40a14552dc8616913b21404f85b4d8589f4))
+* **Google Maps:** show battery estimates on phone Search Bar `Recent` / zero-suggest rows by lazily seeding coordinates from `ungoogled_history.json` and `ungoogled_saved.json` and falling back to single-badge-per-row title decoration ([0556b40](https://github.com/kennyric/byd-maps-patches/commit/0556b40a14552dc8616913b21404f85b4d8589f4))
+
+### 🐛 Bug Fixes
+
+* **Google Maps:** remove the `~` prefix from battery estimates (`52%` instead of `~52%`) ([0556b40](https://github.com/kennyric/byd-maps-patches/commit/0556b40a14552dc8616913b21404f85b4d8589f4))
+* **Google Maps:** fix multi-line route preview cards (e.g. `24 min\n9:16 am`) by measuring only the last line, preserving `maxLines` before `setSingleLine(false)`, raising `maxLines` dynamically when wrapping, and widening sibling lookup to 4 levels ([0556b40](https://github.com/kennyric/byd-maps-patches/commit/0556b40a14552dc8616913b21404f85b4d8589f4))
+
 ## [1.96.0-dev.4](https://github.com/kennyric/byd-maps-patches/compare/v1.96.0-dev.3...v1.96.0-dev.4) (2026-12-30)
 
 ### 🐛 Bug Fixes
