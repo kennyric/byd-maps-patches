@@ -2063,18 +2063,23 @@ public final class BydVehicle {
             if (container == null || !container.isShown()) continue;
             walkPhoneSearch(container, activity, navLabel, omniboxContainer, false);
         }
+        if (contentRoot != null && contentRoot.isShown()) {
+            walkPhoneDirections(contentRoot, activity, navLabel, omniboxContainer);
+            return;
+        }
         for (String name : PHONE_DIRECTIONS_CONTAINER_IDS) {
             int id = activity.getResources().getIdentifier(name, "id", activity.getPackageName());
             if (id == 0) continue;
             View container = activity.findViewById(id);
             if (container == null || !container.isShown()) continue;
-            walkPhoneDirections(container, activity, navLabel);
+            walkPhoneDirections(container, activity, navLabel, omniboxContainer);
         }
     }
 
-    private static void walkPhoneDirections(View view, Context context, View navLabel) {
-        if (view == null || view == navLabel || !view.isShown()) return;
+    private static void walkPhoneDirections(View view, Context context, View navLabel, View excludeContainer) {
+        if (view == null || view == navLabel || view == excludeContainer || !view.isShown()) return;
         if (view instanceof TextView) {
+            if (view instanceof android.widget.EditText || view instanceof android.widget.Button) return;
             TextView tv = (TextView) view;
             CharSequence base = stripBadgeSpans(tv.getText());
             if (base != null && findSearchDistance(base.toString()) != null) {
@@ -2085,7 +2090,7 @@ public final class BydVehicle {
         if (view instanceof android.view.ViewGroup) {
             android.view.ViewGroup group = (android.view.ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) {
-                walkPhoneDirections(group.getChildAt(i), context, navLabel);
+                walkPhoneDirections(group.getChildAt(i), context, navLabel, excludeContainer);
             }
         }
     }

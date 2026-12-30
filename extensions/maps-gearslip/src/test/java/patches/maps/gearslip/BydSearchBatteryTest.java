@@ -1153,4 +1153,52 @@ public final class BydSearchBatteryTest {
         BydVehicle.recordPlaceDistanceKm("Work", 7.0);
         assertEquals("61% • Gereja Kri...", BydVehicle.decoratePhoneAliasSubtitle(workVm).toString());
     }
+
+    @Test
+    public void phoneDirectionsDecoratesDistanceInsideCustomSliderContainer() {
+        SearchHostActivity host = Robolectric.buildActivity(SearchHostActivity.class).setup().get();
+        FrameLayout root = new FrameLayout(host);
+        LinearLayout customSlider = new LinearLayout(host);
+        customSlider.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout modeTabs = new LinearLayout(host);
+        modeTabs.setOrientation(LinearLayout.HORIZONTAL);
+        TextView driveTab = new TextView(host);
+        driveTab.setText("26 min");
+        TextView motoTab = new TextView(host);
+        motoTab.setText("23 min");
+        TextView transitTab = new TextView(host);
+        transitTab.setText("2 hr 12");
+        modeTabs.addView(driveTab);
+        modeTabs.addView(motoTab);
+        modeTabs.addView(transitTab);
+
+        TextView combinedSummary = new TextView(host);
+        combinedSummary.setText("26 min (13 km)");
+        TextView splitDistance = new TextView(host);
+        splitDistance.setText("(13 km)");
+        Button startBtn = new Button(host);
+        startBtn.setText("Start 13 km");
+
+        customSlider.addView(modeTabs);
+        customSlider.addView(combinedSummary);
+        customSlider.addView(splitDistance);
+        customSlider.addView(startBtn);
+        root.addView(customSlider);
+
+        host.setContentView(root, new FrameLayout.LayoutParams(1080, 1920));
+        root.measure(
+                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, 1080, 1920);
+        shadowOf(Looper.getMainLooper()).idle();
+
+        BydVehicle.paintPhoneSearchResults(host);
+        assertEquals("26 min (13 km) • 59%", combinedSummary.getText().toString());
+        assertEquals("(13 km) • 59%", splitDistance.getText().toString());
+        assertEquals("26 min", driveTab.getText().toString());
+        assertEquals("23 min", motoTab.getText().toString());
+        assertEquals("2 hr 12", transitTab.getText().toString());
+        assertEquals("Start 13 km", startBtn.getText().toString());
+    }
 }
