@@ -19,6 +19,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.junit.After;
@@ -878,5 +879,186 @@ public final class BydSearchBatteryTest {
         assertNull(BydVehicle.maybeShowBydInstallPrompt(activity));
 
         BydVehicle.setInstallPromptDismissed(activity, false);
+    }
+
+    @Test
+    public void routePreviewCardFindsTitleAcrossScrollViewAndMenuFrameAndMatchesTruncatedCache() {
+        // Mirror Home card truncation: "Bakmi B2 ko Ge..." cached at 11.0 km (62% / 310 km => 60%).
+        BydVehicle.recordPlaceDistanceKm("Bakmi B2 ko Ge...", 11.0);
+
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        Map<Integer, String> names = new HashMap<>();
+        int menuFrameId = 0x7f991101;
+        names.put(menuFrameId, "menu_frame_view");
+        Resources orig = activity.getResources();
+        Resources res = new Resources(activity.getAssets(), orig.getDisplayMetrics(), orig.getConfiguration()) {
+            @Override public String getResourceEntryName(int id) {
+                return names.containsKey(id) ? names.get(id) : super.getResourceEntryName(id);
+            }
+        };
+        Context wrapped = new ContextWrapper(activity) {
+            @Override public Resources getResources() { return res; }
+        };
+
+        FrameLayout root = new FrameLayout(wrapped);
+        FrameLayout menu = new FrameLayout(wrapped);
+        menu.setId(menuFrameId);
+        LinearLayout card = new LinearLayout(wrapped);
+        card.setOrientation(LinearLayout.VERTICAL);
+
+        ScrollView scroll = new ScrollView(wrapped);
+        LinearLayout headerBody = new LinearLayout(wrapped);
+        headerBody.setOrientation(LinearLayout.VERTICAL);
+        TextView title = new TextView(wrapped);
+        title.setText("Bakmi B2 ko Gendut");
+        TextView hours = new TextView(wrapped);
+        hours.setText("Closes at 10:00 am");
+        headerBody.addView(title);
+        headerBody.addView(hours);
+        scroll.addView(headerBody);
+
+        LinearLayout footer = new LinearLayout(wrapped);
+        footer.setOrientation(LinearLayout.VERTICAL);
+        TextView eta = new TextView(wrapped);
+        eta.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 24f);
+        eta.setMaxLines(2);
+        eta.setText("25 min\n9:37 am");
+        Button start = new Button(wrapped);
+        start.setText("Start");
+        footer.addView(eta, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        footer.addView(start, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        card.addView(scroll, new LinearLayout.LayoutParams(320, 180));
+        card.addView(footer, new LinearLayout.LayoutParams(320, 160));
+        menu.addView(card, new FrameLayout.LayoutParams(320, 340));
+        root.addView(menu, new FrameLayout.LayoutParams(320, 340));
+        activity.setContentView(root, new FrameLayout.LayoutParams(1200, 600));
+        root.measure(
+                View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, 1200, 600);
+        shadowOf(Looper.getMainLooper()).idle();
+
+        BydVehicle.setCarSurface(root);
+        assertEquals("25 min\n9:37 am • 60%", eta.getText().toString());
+        assertEquals(2, eta.getMaxLines());
+    }
+
+    @Test
+    public void phoneDirectionsBottomSheetDecoratesDistanceInsideParenthesesAndSkipsModeTabs() {
+        SearchHostActivity host = Robolectric.buildActivity(SearchHostActivity.class).setup().get();
+        int sheetId = 0x7f991201;
+        host.ids.put("expandingscrollview_container", sheetId);
+
+        FrameLayout root = new FrameLayout(host);
+        LinearLayout sheet = new LinearLayout(host);
+        sheet.setId(sheetId);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout modeTabs = new LinearLayout(host);
+        modeTabs.setOrientation(LinearLayout.HORIZONTAL);
+        TextView driveTab = new TextView(host);
+        driveTab.setText("25 min");
+        TextView motoTab = new TextView(host);
+        motoTab.setText("22 min");
+        TextView transitTab = new TextView(host);
+        transitTab.setText("2 hr");
+        modeTabs.addView(driveTab);
+        modeTabs.addView(motoTab);
+        modeTabs.addView(transitTab);
+
+        TextView summary = new TextView(host);
+        summary.setText("25 min (11 km)");
+        sheet.addView(modeTabs);
+        sheet.addView(summary);
+        root.addView(sheet);
+
+        host.setContentView(root, new FrameLayout.LayoutParams(1080, 1920));
+        root.measure(
+                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, 1080, 1920);
+        shadowOf(Looper.getMainLooper()).idle();
+
+        BydVehicle.paintPhoneSearchResults(host);
+        assertEquals("25 min (11 km) • 60%", summary.getText().toString());
+        assertEquals("25 min", driveTab.getText().toString());
+        assertEquals("22 min", motoTab.getText().toString());
+        assertEquals("2 hr", transitTab.getText().toString());
+    }
+
+    @Test
+    public void phoneRecentSearchScreenWorksInsideArbitraryContentContainerWhenOmniboxTextBoxShown() throws Exception {
+        BydVehicle.locationOverrideForTesting = new double[]{0.0, 0.0};
+        double workLat = (40.0 / 1.25) / 111.195;
+        SearchHostActivity host = Robolectric.buildActivity(SearchHostActivity.class).setup().get();
+        int omniboxContainerId = 0x7f991301;
+        int omniboxTextBoxId = 0x7f991302;
+        host.ids.put("search_omnibox_container", omniboxContainerId);
+        host.ids.put("search_omnibox_text_box", omniboxTextBoxId);
+
+        File historyFile = new File(host.getFilesDir(), "ungoogled_history.json");
+        File savedFile = new File(host.getFilesDir(), "ungoogled_saved.json");
+        try {
+            writeFile(historyFile, "{\"places\":[{\"name\":\"Mall Kartini\",\"lat\":" + workLat + ",\"lng\":0.0}]}");
+            writeFile(savedFile, "{\"home\":{\"name\":\"Home Addr\",\"lat\":0.001,\"lng\":0.0},\"places\":[]}");
+
+            FrameLayout root = new FrameLayout(host);
+            FrameLayout omniboxContainer = new FrameLayout(host);
+            omniboxContainer.setId(omniboxContainerId);
+            TextView textBox = new TextView(host);
+            textBox.setId(omniboxTextBoxId);
+            textBox.setText("Search here");
+            omniboxContainer.addView(textBox);
+            root.addView(omniboxContainer);
+
+            // Unnamed container directly under android.R.id.content (not inside fullscreens_group).
+            LinearLayout arbitrary = new LinearLayout(host);
+            arbitrary.setOrientation(LinearLayout.VERTICAL);
+
+            LinearLayout homeRow = new LinearLayout(host);
+            homeRow.setOrientation(LinearLayout.VERTICAL);
+            TextView homeTitle = new TextView(host);
+            homeTitle.setText("Home");
+            TextView homeSub = new TextView(host);
+            homeSub.setText("-5.40418...");
+            homeRow.addView(homeTitle);
+            homeRow.addView(homeSub);
+
+            LinearLayout mkRow = new LinearLayout(host);
+            mkRow.setOrientation(LinearLayout.VERTICAL);
+            TextView mkTitle = new TextView(host);
+            mkTitle.setText("Mall Kartini");
+            TextView mkAddr = new TextView(host);
+            mkAddr.setText("Jalan Kartini, Palapa, Bandar Lampun...");
+            mkRow.addView(mkTitle);
+            mkRow.addView(mkAddr);
+
+            arbitrary.addView(homeRow);
+            arbitrary.addView(mkRow);
+            root.addView(arbitrary);
+
+            host.setContentView(root, new FrameLayout.LayoutParams(1080, 1920));
+            root.measure(
+                    View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY));
+            root.layout(0, 0, 1080, 1920);
+            shadowOf(Looper.getMainLooper()).idle();
+
+            BydVehicle.paintPhoneSearchResults(host);
+            assertEquals("Home • 62%", homeTitle.getText().toString());
+            assertEquals("Mall Kartini • 54%", mkTitle.getText().toString());
+            assertEquals("Search here", textBox.getText().toString());
+
+            BydVehicle.setShowEstimateForTesting(false);
+            BydVehicle.paintPhoneSearchResults(host);
+            assertEquals("Home", homeTitle.getText().toString());
+            assertEquals("Mall Kartini", mkTitle.getText().toString());
+        } finally {
+            historyFile.delete();
+            savedFile.delete();
+        }
     }
 }

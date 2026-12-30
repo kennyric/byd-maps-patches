@@ -884,9 +884,14 @@ public final class BydVehicle {
             double[] exact = PLACE_COORDS.get(key);
             if (exact != null) return exact;
             String prefix = stripEllipsis(key);
-            if (prefix != null && prefix.length() >= 4) {
-                for (java.util.Map.Entry<String, double[]> entry : PLACE_COORDS.entrySet()) {
-                    if (entry.getKey().startsWith(prefix)) return entry.getValue();
+            for (java.util.Map.Entry<String, double[]> entry : PLACE_COORDS.entrySet()) {
+                String entryKey = entry.getKey();
+                if (prefix != null && prefix.length() >= 4 && entryKey.startsWith(prefix)) {
+                    return entry.getValue();
+                }
+                String keyPrefix = stripEllipsis(entryKey);
+                if (keyPrefix != null && keyPrefix.length() >= 4 && key.startsWith(keyPrefix)) {
+                    return entry.getValue();
                 }
             }
         }
@@ -900,9 +905,14 @@ public final class BydVehicle {
             Double exact = PLACE_DISTANCES_KM.get(key);
             if (exact != null) return exact;
             String prefix = stripEllipsis(key);
-            if (prefix != null && prefix.length() >= 4) {
-                for (java.util.Map.Entry<String, Double> entry : PLACE_DISTANCES_KM.entrySet()) {
-                    if (entry.getKey().startsWith(prefix)) return entry.getValue();
+            for (java.util.Map.Entry<String, Double> entry : PLACE_DISTANCES_KM.entrySet()) {
+                String entryKey = entry.getKey();
+                if (prefix != null && prefix.length() >= 4 && entryKey.startsWith(prefix)) {
+                    return entry.getValue();
+                }
+                String keyPrefix = stripEllipsis(entryKey);
+                if (keyPrefix != null && keyPrefix.length() >= 4 && key.startsWith(keyPrefix)) {
+                    return entry.getValue();
                 }
             }
         }
@@ -921,6 +931,12 @@ public final class BydVehicle {
         "navigation_search_results_list",
         "enroute_search_result_list",
         "suggested_destinations_list",
+    };
+    private static final String[] PHONE_DIRECTIONS_CONTAINER_IDS = {
+        "bottom_sheet_placeholder",
+        "expandingscrollview_container",
+        "home_bottom_sheet_container",
+        "trip_card_trip_summary",
     };
     private static volatile long lastHistoryFileMod = -1L;
     private static volatile long lastSavedFileMod = -1L;
@@ -1182,6 +1198,41 @@ public final class BydVehicle {
         }
     }
 
+    private static android.view.ViewGroup findEnclosingNamedContainer(View view, String targetName, int maxLevels) {
+        if (view == null || targetName == null) return null;
+        android.view.ViewParent current = view.getParent();
+        for (int i = 0; i < maxLevels && current instanceof android.view.ViewGroup; i++) {
+            android.view.ViewGroup group = (android.view.ViewGroup) current;
+            if (targetName.equals(NativeOccupiedAreas.name(group))) return group;
+            current = group.getParent();
+        }
+        return null;
+    }
+
+    private static int resolveArrivalForSiblings(
+            Context context, java.util.List<String> siblings, boolean[] approxOut) {
+        for (String sibling : siblings) {
+            if (looksLikeDuration(sibling) || findSearchDistance(sibling) != null) continue;
+            Double cachedKm = lookupPlaceDistanceKm(sibling);
+            if (cachedKm != null) {
+                int candidate = arrivalPercentForDistanceKm(cachedKm);
+                if (candidate >= 0) {
+                    approxOut[0] = false;
+                    return candidate;
+                }
+            }
+            double[] coords = lookupPlaceCoordinates(sibling);
+            if (coords != null) {
+                int candidate = arrivalPercentForLatLng(context, coords[0], coords[1]);
+                if (candidate >= 0) {
+                    approxOut[0] = true;
+                    return candidate;
+                }
+            }
+        }
+        return -1;
+    }
+
     private static int countLines(String value) {
         if (value == null || value.isEmpty()) return 1;
         int lines = 1;
@@ -1262,29 +1313,17 @@ public final class BydVehicle {
         if (match == null) {
             if (looksLikeDuration(baseStr)) {
                 java.util.List<String> siblings = collectRowSiblingTexts(tv, false);
-                int arrival = -1;
-                boolean approximate = false;
-                for (String sibling : siblings) {
-                    if (looksLikeDuration(sibling) || findSearchDistance(sibling) != null) continue;
-                    Double cachedKm = lookupPlaceDistanceKm(sibling);
-                    if (cachedKm != null) {
-                        int candidate = arrivalPercentForDistanceKm(cachedKm);
-                        if (candidate >= 0) {
-                            arrival = candidate;
-                            approximate = false;
-                            break;
-                        }
-                    }
-                    double[] coords = lookupPlaceCoordinates(sibling);
-                    if (coords != null) {
-                        int candidate = arrivalPercentForLatLng(context, coords[0], coords[1]);
-                        if (candidate >= 0) {
-                            arrival = candidate;
-                            approximate = true;
-                            break;
-                        }
+                boolean[] approxOut = new boolean[1];
+                int arrival = resolveArrivalForSiblings(context, siblings, approxOut);
+                if (arrival < 0) {
+                    android.view.ViewGroup menuFrame = findEnclosingNamedContainer(tv, "menu_frame_view", 10);
+                    if (menuFrame != null && !hasOtherMatchingRowMetric(menuFrame, tv, false)) {
+                        java.util.List<String> fallbackSiblings = new java.util.ArrayList<>();
+                        collectVisibleTexts(menuFrame, tv, fallbackSiblings);
+                        arrival = resolveArrivalForSiblings(context, fallbackSiblings, approxOut);
                     }
                 }
+                boolean approximate = approxOut[0];
                 if (arrival >= 0) {
                     String badge = BydEtaText.formatSearchBattery(arrival, approximate);
                     String sep = shouldWrapDurationBadge(tv, baseStr, badge) ? "\n" : SUFFIX_TAIL;
@@ -1374,16 +1413,18 @@ public final class BydVehicle {
                 sep = "\n";
             }
         }
+        int insertAt = (match.end < baseStr.length() && baseStr.charAt(match.end) == ')')
+                ? match.end + 1 : match.end;
         String inserted = sep + badge;
         int color = socColor(tv, arrival);
-        int spanEnd = match.end + inserted.length();
+        int spanEnd = insertAt + inserted.length();
         if (hadBadge && raw instanceof android.text.Spanned) {
             android.text.Spanned spanned = (android.text.Spanned) raw;
             BatteryBadgeSpan[] existing = spanned.getSpans(0, raw.length(), BatteryBadgeSpan.class);
-            String expected = baseStr.substring(0, match.end) + inserted + baseStr.substring(match.end);
+            String expected = baseStr.substring(0, insertAt) + inserted + baseStr.substring(insertAt);
             if (existing != null && existing.length == 1
                     && existing[0].getForegroundColor() == color
-                    && spanned.getSpanStart(existing[0]) == match.end
+                    && spanned.getSpanStart(existing[0]) == insertAt
                     && spanned.getSpanEnd(existing[0]) == spanEnd
                     && expected.equals(raw.toString())) {
                 watchSearchTarget(tv);
@@ -1391,8 +1432,8 @@ public final class BydVehicle {
             }
         }
         android.text.SpannableStringBuilder ssb = new android.text.SpannableStringBuilder(base);
-        ssb.insert(match.end, inserted);
-        ssb.setSpan(new BatteryBadgeSpan(color), match.end, spanEnd, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        ssb.insert(insertAt, inserted);
+        ssb.setSpan(new BatteryBadgeSpan(color), insertAt, spanEnd, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         reapplying = true;
         try {
             tv.setText(ssb, TextView.BufferType.SPANNABLE);
@@ -1631,6 +1672,40 @@ public final class BydVehicle {
         return count;
     }
 
+    private static boolean isMultiRowContainer(android.view.ViewGroup group) {
+        int rowGroups = 0;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (!child.isShown() || !(child instanceof android.view.ViewGroup)) continue;
+            android.view.ViewGroup childGroup = (android.view.ViewGroup) child;
+            int tvCount = countVisibleTextViews(childGroup);
+            if (tvCount == 0) continue;
+            if (tvCount == 1 && isSingleMetricGroup(childGroup)) continue;
+            rowGroups++;
+            if (rowGroups >= 2) return true;
+        }
+        return false;
+    }
+
+    private static boolean isSingleMetricGroup(android.view.ViewGroup group) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (!child.isShown()) continue;
+            if (child instanceof TextView
+                    && !(child instanceof android.widget.EditText)
+                    && !(child instanceof android.widget.Button)) {
+                CharSequence cleaned = stripBadgeSpans(((TextView) child).getText());
+                if (cleaned != null) {
+                    String s = cleaned.toString().trim();
+                    return looksLikeDuration(s) || findSearchDistance(s) != null;
+                }
+            } else if (child instanceof android.view.ViewGroup) {
+                if (isSingleMetricGroup((android.view.ViewGroup) child)) return true;
+            }
+        }
+        return false;
+    }
+
     private static boolean hasOtherBadgeInRow(android.view.ViewGroup group, View exclude) {
         for (int i = 0; i < group.getChildCount(); i++) {
             View child = group.getChildAt(i);
@@ -1679,7 +1754,8 @@ public final class BydVehicle {
         android.view.ViewParent current = tv.getParent();
         for (int level = 0; level < 3 && current instanceof android.view.ViewGroup; level++) {
             android.view.ViewGroup parent = (android.view.ViewGroup) current;
-            if (isAbsOrRecyclerView(parent) || isCarSearchList(parent) || countVisibleTextViews(parent) > 4) {
+            if (isAbsOrRecyclerView(parent) || isCarSearchList(parent)
+                    || countVisibleTextViews(parent) > 4 || isMultiRowContainer(parent)) {
                 break;
             }
             row = parent;
@@ -1742,15 +1818,30 @@ public final class BydVehicle {
         int omniboxEditId = activity.getResources().getIdentifier(
                 "search_omnibox_edit_text", "id", activity.getPackageName());
         View omniboxEdit = omniboxEditId == 0 ? null : activity.findViewById(omniboxEditId);
+        int omniboxTextBoxId = activity.getResources().getIdentifier(
+                "search_omnibox_text_box", "id", activity.getPackageName());
+        View omniboxTextBox = omniboxTextBoxId == 0 ? null : activity.findViewById(omniboxTextBoxId);
         int omniboxContainerId = activity.getResources().getIdentifier(
                 "search_omnibox_container", "id", activity.getPackageName());
         View omniboxContainer = omniboxContainerId == 0 ? null : activity.findViewById(omniboxContainerId);
         int fullscreensId = activity.getResources().getIdentifier(
                 "fullscreens_group", "id", activity.getPackageName());
         View fullscreens = fullscreensId == 0 ? null : activity.findViewById(fullscreensId);
-        boolean searchBarOpen = omniboxEdit != null && omniboxEdit.isShown();
+        View contentRoot = activity.findViewById(android.R.id.content);
+        boolean searchBarOpen = (omniboxEdit != null && omniboxEdit.isShown())
+                || (omniboxTextBox != null && omniboxTextBox.isShown());
         if (!showEstimate(activity)) {
+            if (contentRoot != null) {
+                stripSearchBadgesInTree(contentRoot, navLabel, omniboxContainer, null);
+                return;
+            }
             for (String name : PHONE_SEARCH_CONTAINER_IDS) {
+                int id = activity.getResources().getIdentifier(name, "id", activity.getPackageName());
+                if (id == 0) continue;
+                View container = activity.findViewById(id);
+                if (container != null) stripSearchBadgesInTree(container, navLabel, omniboxContainer, null);
+            }
+            for (String name : PHONE_DIRECTIONS_CONTAINER_IDS) {
                 int id = activity.getResources().getIdentifier(name, "id", activity.getPackageName());
                 if (id == 0) continue;
                 View container = activity.findViewById(id);
@@ -1764,15 +1855,54 @@ public final class BydVehicle {
             return;
         }
         seedLocalPlaceCoordinates(activity);
+        if (searchBarOpen) {
+            if (contentRoot != null && contentRoot.isShown()) {
+                walkPhoneSearch(contentRoot, activity, navLabel, omniboxContainer, true);
+                return;
+            }
+            for (String name : PHONE_SEARCH_CONTAINER_IDS) {
+                int id = activity.getResources().getIdentifier(name, "id", activity.getPackageName());
+                if (id == 0) continue;
+                View container = activity.findViewById(id);
+                if (container == null || !container.isShown()) continue;
+                walkPhoneSearch(container, activity, navLabel, omniboxContainer, true);
+            }
+            if (fullscreens != null && fullscreens.isShown()) {
+                walkPhoneSearch(fullscreens, activity, navLabel, omniboxContainer, true);
+            }
+            return;
+        }
         for (String name : PHONE_SEARCH_CONTAINER_IDS) {
             int id = activity.getResources().getIdentifier(name, "id", activity.getPackageName());
             if (id == 0) continue;
             View container = activity.findViewById(id);
             if (container == null || !container.isShown()) continue;
-            walkPhoneSearch(container, activity, navLabel, omniboxContainer, searchBarOpen);
+            walkPhoneSearch(container, activity, navLabel, omniboxContainer, false);
         }
-        if (searchBarOpen && fullscreens != null && fullscreens.isShown()) {
-            walkPhoneSearch(fullscreens, activity, navLabel, omniboxContainer, true);
+        for (String name : PHONE_DIRECTIONS_CONTAINER_IDS) {
+            int id = activity.getResources().getIdentifier(name, "id", activity.getPackageName());
+            if (id == 0) continue;
+            View container = activity.findViewById(id);
+            if (container == null || !container.isShown()) continue;
+            walkPhoneDirections(container, activity, navLabel);
+        }
+    }
+
+    private static void walkPhoneDirections(View view, Context context, View navLabel) {
+        if (view == null || view == navLabel || !view.isShown()) return;
+        if (view instanceof TextView) {
+            TextView tv = (TextView) view;
+            CharSequence base = stripBadgeSpans(tv.getText());
+            if (base != null && findSearchDistance(base.toString()) != null) {
+                decorateDistanceTextView(tv, context);
+            }
+            return;
+        }
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                walkPhoneDirections(group.getChildAt(i), context, navLabel);
+            }
         }
     }
 
