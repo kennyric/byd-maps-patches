@@ -708,123 +708,108 @@ public final class BydSearchBatteryTest {
     }
 
     @Test
-    public void phoneRecentSearchBarDecoratesTitlesFromLocalHistoryAndSavedFiles() throws Exception {
+    public void phoneTypedSearchNeverDuplicatesBadgeOnTitleWhenDistanceIsInSeparateColumn() {
         BydVehicle.locationOverrideForTesting = new double[]{0.0, 0.0};
-        // Home ≈ 0 km => 62%; Work & Mall Kartini = 40 km road (32 km straight) => 54%.
-        double workLat = (40.0 / 1.25) / 111.195;
+        // Pre-seed cached distances and coordinates (as happens after pass 1 or from Recent/Alias VMs).
+        BydVehicle.recordPlaceDistanceKm("Mie ayam kang boy", 4.9);
+        BydVehicle.recordPlaceDistanceKm("Mie ayam Ngebludak", 6.0);
+        BydVehicle.recordPlaceCoordinates("Home", 0.001, 0.0);
+        BydVehicle.recordPlaceCoordinates("Work", 0.05, 0.0);
+
         SearchHostActivity host = Robolectric.buildActivity(SearchHostActivity.class).setup().get();
         int omniboxContainerId = 0x7f991001;
         int omniboxEditId = 0x7f991002;
-        int fullscreensId = 0x7f991003;
         host.ids.put("search_omnibox_container", omniboxContainerId);
         host.ids.put("search_omnibox_edit_text", omniboxEditId);
-        host.ids.put("fullscreens_group", fullscreensId);
 
-        File historyFile = new File(host.getFilesDir(), "ungoogled_history.json");
-        File savedFile = new File(host.getFilesDir(), "ungoogled_saved.json");
-        try {
-            writeFile(historyFile, "{\"places\":[{\"name\":\"Mall Kartini\",\"lat\":" + workLat + ",\"lng\":0.0}]}");
-            writeFile(savedFile,
-                    "{\"home\":{\"name\":\"Home Addr\",\"lat\":0.001,\"lng\":0.0},"
-                    + "\"work\":{\"name\":\"Gereja Kristen\",\"lat\":" + workLat + ",\"lng\":0.0},"
-                    + "\"places\":[]}");
+        FrameLayout root = new FrameLayout(host);
+        FrameLayout omniboxContainer = new FrameLayout(host);
+        omniboxContainer.setId(omniboxContainerId);
+        EditText searchEdit = new EditText(host);
+        searchEdit.setId(omniboxEditId);
+        searchEdit.setText("mie ayam");
+        omniboxContainer.addView(searchEdit);
+        root.addView(omniboxContainer);
 
-            FrameLayout root = new FrameLayout(host);
-            FrameLayout omniboxContainer = new FrameLayout(host);
-            omniboxContainer.setId(omniboxContainerId);
-            EditText searchEdit = new EditText(host);
-            searchEdit.setId(omniboxEditId);
-            searchEdit.setText("");
-            omniboxContainer.addView(searchEdit);
-            root.addView(omniboxContainer);
+        LinearLayout body = new LinearLayout(host);
+        body.setOrientation(LinearLayout.VERTICAL);
 
-            LinearLayout fullscreens = new LinearLayout(host);
-            fullscreens.setId(fullscreensId);
-            fullscreens.setOrientation(LinearLayout.VERTICAL);
+        // Top Home/Work chips whose narrow titles must not be appended by view-tree fallback.
+        LinearLayout chips = new LinearLayout(host);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        TextView homeTitle = new TextView(host);
+        homeTitle.setText("Home");
+        TextView workTitle = new TextView(host);
+        workTitle.setText("Work");
+        chips.addView(homeTitle);
+        chips.addView(workTitle);
+        body.addView(chips);
 
-            LinearLayout chips = new LinearLayout(host);
-            chips.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout homeChip = new LinearLayout(host);
-            homeChip.setOrientation(LinearLayout.VERTICAL);
-            TextView homeTitle = new TextView(host);
-            homeTitle.setText("Home");
-            TextView homeSub = new TextView(host);
-            homeSub.setText("-5.40418...");
-            homeChip.addView(homeTitle);
-            homeChip.addView(homeSub);
+        // Row 1: separate left column (distance) and middle column (title + address).
+        LinearLayout row1 = new LinearLayout(host);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout row1Left = new LinearLayout(host);
+        row1Left.setOrientation(LinearLayout.VERTICAL);
+        TextView row1Dist = new TextView(host);
+        row1Dist.setText("4.9 km");
+        row1Left.addView(row1Dist);
+        LinearLayout row1Mid = new LinearLayout(host);
+        row1Mid.setOrientation(LinearLayout.VERTICAL);
+        TextView row1Title = new TextView(host);
+        row1Title.setText("Mie ayam kang boy");
+        TextView row1Addr = new TextView(host);
+        row1Addr.setText("Jalan Ryacudu, Harapan Jaya, Bandar...");
+        row1Mid.addView(row1Title);
+        row1Mid.addView(row1Addr);
+        row1.addView(row1Left);
+        row1.addView(row1Mid);
+        body.addView(row1);
 
-            LinearLayout workChip = new LinearLayout(host);
-            workChip.setOrientation(LinearLayout.VERTICAL);
-            TextView workTitle = new TextView(host);
-            workTitle.setText("Work");
-            TextView workSub = new TextView(host);
-            workSub.setText("Gereja Kri...");
-            workChip.addView(workTitle);
-            workChip.addView(workSub);
+        // Row 2: separate left column (distance) and middle column (title + address).
+        LinearLayout row2 = new LinearLayout(host);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout row2Left = new LinearLayout(host);
+        row2Left.setOrientation(LinearLayout.VERTICAL);
+        TextView row2Dist = new TextView(host);
+        row2Dist.setText("6.0 km");
+        row2Left.addView(row2Dist);
+        LinearLayout row2Mid = new LinearLayout(host);
+        row2Mid.setOrientation(LinearLayout.VERTICAL);
+        TextView row2Title = new TextView(host);
+        row2Title.setText("Mie ayam Ngebludak");
+        TextView row2Addr = new TextView(host);
+        row2Addr.setText("Jl. Nangka, Sepang Jaya, Bandar Lam...");
+        row2Mid.addView(row2Title);
+        row2Mid.addView(row2Addr);
+        row2.addView(row2Left);
+        row2.addView(row2Mid);
+        body.addView(row2);
 
-            LinearLayout jakartaChip = new LinearLayout(host);
-            jakartaChip.setOrientation(LinearLayout.VERTICAL);
-            TextView jakartaTitle = new TextView(host);
-            jakartaTitle.setText("Jakarta");
-            TextView jakartaSub = new TextView(host);
-            jakartaSub.setText("51 plac...");
-            jakartaChip.addView(jakartaTitle);
-            jakartaChip.addView(jakartaSub);
+        root.addView(body);
+        host.setContentView(root, new FrameLayout.LayoutParams(1080, 1920));
+        root.measure(
+                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, 1080, 1920);
+        shadowOf(Looper.getMainLooper()).idle();
 
-            chips.addView(homeChip);
-            chips.addView(workChip);
-            chips.addView(jakartaChip);
-            fullscreens.addView(chips);
+        // Run twice to ensure cached distances on pass 2 never add a second badge on titles.
+        BydVehicle.paintPhoneSearchResults(host);
+        BydVehicle.paintPhoneSearchResults(host);
 
-            LinearLayout recentList = new LinearLayout(host);
-            recentList.setOrientation(LinearLayout.VERTICAL);
-            LinearLayout mkRow = new LinearLayout(host);
-            mkRow.setOrientation(LinearLayout.VERTICAL);
-            TextView mkTitle = new TextView(host);
-            mkTitle.setText("Mall Kartini");
-            TextView mkAddr = new TextView(host);
-            mkAddr.setText("Jalan Kartini, Palapa, Bandar Lampun...");
-            TextView mkHours = new TextView(host);
-            mkHours.setText("Closed · Opens 10:00 am");
-            mkRow.addView(mkTitle);
-            mkRow.addView(mkAddr);
-            mkRow.addView(mkHours);
+        assertEquals("4.9 km\n61%", row1Dist.getText().toString());
+        assertEquals("6.0 km\n61%", row2Dist.getText().toString());
+        assertEquals("Mie ayam kang boy", row1Title.getText().toString());
+        assertEquals("Mie ayam Ngebludak", row2Title.getText().toString());
+        assertEquals("Jalan Ryacudu, Harapan Jaya, Bandar...", row1Addr.getText().toString());
+        assertEquals("Jl. Nangka, Sepang Jaya, Bandar Lam...", row2Addr.getText().toString());
+        assertEquals("Home", homeTitle.getText().toString());
+        assertEquals("Work", workTitle.getText().toString());
 
-            LinearLayout mbkRow = new LinearLayout(host);
-            mbkRow.setOrientation(LinearLayout.VERTICAL);
-            TextView mbkTitle = new TextView(host);
-            mbkTitle.setText("Mall Boemi Kedaton");
-            TextView mbkDist = new TextView(host);
-            mbkDist.setText("8.7 km");
-            mbkRow.addView(mbkTitle);
-            mbkRow.addView(mbkDist);
-
-            recentList.addView(mkRow);
-            recentList.addView(mbkRow);
-            fullscreens.addView(recentList);
-            root.addView(fullscreens);
-
-            host.setContentView(root, new FrameLayout.LayoutParams(1080, 1920));
-            root.measure(
-                    View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY));
-            root.layout(0, 0, 1080, 1920);
-            shadowOf(Looper.getMainLooper()).idle();
-
-            BydVehicle.paintPhoneSearchResults(host);
-            assertEquals("Home • 62%", homeTitle.getText().toString());
-            assertEquals("-5.40418...", homeSub.getText().toString());
-            assertEquals("Work • 54%", workTitle.getText().toString());
-            assertEquals("Gereja Kri...", workSub.getText().toString());
-            assertEquals("Mall Kartini • 54%", mkTitle.getText().toString());
-            assertEquals("Jalan Kartini, Palapa, Bandar Lampun...", mkAddr.getText().toString());
-            assertEquals("Closed · Opens 10:00 am", mkHours.getText().toString());
-            assertEquals("Mall Boemi Kedaton", mbkTitle.getText().toString());
-            assertEquals("8.7 km • 60%", mbkDist.getText().toString());
-        } finally {
-            historyFile.delete();
-            savedFile.delete();
-        }
+        BydVehicle.setShowEstimateForTesting(false);
+        BydVehicle.paintPhoneSearchResults(host);
+        assertEquals("4.9 km", row1Dist.getText().toString());
+        assertEquals("6.0 km", row2Dist.getText().toString());
     }
 
     @Test
@@ -987,79 +972,6 @@ public final class BydSearchBatteryTest {
         assertEquals("25 min", driveTab.getText().toString());
         assertEquals("22 min", motoTab.getText().toString());
         assertEquals("2 hr", transitTab.getText().toString());
-    }
-
-    @Test
-    public void phoneRecentSearchScreenWorksInsideArbitraryContentContainerWhenOmniboxTextBoxShown() throws Exception {
-        BydVehicle.locationOverrideForTesting = new double[]{0.0, 0.0};
-        double workLat = (40.0 / 1.25) / 111.195;
-        SearchHostActivity host = Robolectric.buildActivity(SearchHostActivity.class).setup().get();
-        int omniboxContainerId = 0x7f991301;
-        int omniboxTextBoxId = 0x7f991302;
-        host.ids.put("search_omnibox_container", omniboxContainerId);
-        host.ids.put("search_omnibox_text_box", omniboxTextBoxId);
-
-        File historyFile = new File(host.getFilesDir(), "ungoogled_history.json");
-        File savedFile = new File(host.getFilesDir(), "ungoogled_saved.json");
-        try {
-            writeFile(historyFile, "{\"places\":[{\"name\":\"Mall Kartini\",\"lat\":" + workLat + ",\"lng\":0.0}]}");
-            writeFile(savedFile, "{\"home\":{\"name\":\"Home Addr\",\"lat\":0.001,\"lng\":0.0},\"places\":[]}");
-
-            FrameLayout root = new FrameLayout(host);
-            FrameLayout omniboxContainer = new FrameLayout(host);
-            omniboxContainer.setId(omniboxContainerId);
-            TextView textBox = new TextView(host);
-            textBox.setId(omniboxTextBoxId);
-            textBox.setText("Search here");
-            omniboxContainer.addView(textBox);
-            root.addView(omniboxContainer);
-
-            // Unnamed container directly under android.R.id.content (not inside fullscreens_group).
-            LinearLayout arbitrary = new LinearLayout(host);
-            arbitrary.setOrientation(LinearLayout.VERTICAL);
-
-            LinearLayout homeRow = new LinearLayout(host);
-            homeRow.setOrientation(LinearLayout.VERTICAL);
-            TextView homeTitle = new TextView(host);
-            homeTitle.setText("Home");
-            TextView homeSub = new TextView(host);
-            homeSub.setText("-5.40418...");
-            homeRow.addView(homeTitle);
-            homeRow.addView(homeSub);
-
-            LinearLayout mkRow = new LinearLayout(host);
-            mkRow.setOrientation(LinearLayout.VERTICAL);
-            TextView mkTitle = new TextView(host);
-            mkTitle.setText("Mall Kartini");
-            TextView mkAddr = new TextView(host);
-            mkAddr.setText("Jalan Kartini, Palapa, Bandar Lampun...");
-            mkRow.addView(mkTitle);
-            mkRow.addView(mkAddr);
-
-            arbitrary.addView(homeRow);
-            arbitrary.addView(mkRow);
-            root.addView(arbitrary);
-
-            host.setContentView(root, new FrameLayout.LayoutParams(1080, 1920));
-            root.measure(
-                    View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY));
-            root.layout(0, 0, 1080, 1920);
-            shadowOf(Looper.getMainLooper()).idle();
-
-            BydVehicle.paintPhoneSearchResults(host);
-            assertEquals("Home • 62%", homeTitle.getText().toString());
-            assertEquals("Mall Kartini • 54%", mkTitle.getText().toString());
-            assertEquals("Search here", textBox.getText().toString());
-
-            BydVehicle.setShowEstimateForTesting(false);
-            BydVehicle.paintPhoneSearchResults(host);
-            assertEquals("Home", homeTitle.getText().toString());
-            assertEquals("Mall Kartini", mkTitle.getText().toString());
-        } finally {
-            historyFile.delete();
-            savedFile.delete();
-        }
     }
 
     public static final class FakeCjle {

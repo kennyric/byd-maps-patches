@@ -1840,159 +1840,6 @@ public final class BydVehicle {
         return spans != null && spans.length > 0;
     }
 
-    private static int countVisibleTextViews(android.view.ViewGroup group) {
-        int count = 0;
-        for (int i = 0; i < group.getChildCount(); i++) {
-            View child = group.getChildAt(i);
-            if (!child.isShown()) continue;
-            if (child instanceof TextView
-                    && !(child instanceof android.widget.EditText)
-                    && !(child instanceof android.widget.Button)) {
-                count++;
-            } else if (child instanceof android.view.ViewGroup) {
-                count += countVisibleTextViews((android.view.ViewGroup) child);
-            }
-        }
-        return count;
-    }
-
-    private static boolean isMultiRowContainer(android.view.ViewGroup group) {
-        int rowGroups = 0;
-        for (int i = 0; i < group.getChildCount(); i++) {
-            View child = group.getChildAt(i);
-            if (!child.isShown() || !(child instanceof android.view.ViewGroup)) continue;
-            android.view.ViewGroup childGroup = (android.view.ViewGroup) child;
-            int tvCount = countVisibleTextViews(childGroup);
-            if (tvCount == 0) continue;
-            if (tvCount == 1 && isSingleMetricGroup(childGroup)) continue;
-            rowGroups++;
-            if (rowGroups >= 2) return true;
-        }
-        return false;
-    }
-
-    private static boolean isSingleMetricGroup(android.view.ViewGroup group) {
-        for (int i = 0; i < group.getChildCount(); i++) {
-            View child = group.getChildAt(i);
-            if (!child.isShown()) continue;
-            if (child instanceof TextView
-                    && !(child instanceof android.widget.EditText)
-                    && !(child instanceof android.widget.Button)) {
-                CharSequence cleaned = stripBadgeSpans(((TextView) child).getText());
-                if (cleaned != null) {
-                    String s = cleaned.toString().trim();
-                    return looksLikeDuration(s) || findSearchDistance(s) != null;
-                }
-            } else if (child instanceof android.view.ViewGroup) {
-                if (isSingleMetricGroup((android.view.ViewGroup) child)) return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean hasOtherBadgeInRow(android.view.ViewGroup group, View exclude) {
-        for (int i = 0; i < group.getChildCount(); i++) {
-            View child = group.getChildAt(i);
-            if (child == exclude || !child.isShown()) continue;
-            if (child instanceof TextView
-                    && !(child instanceof android.widget.EditText)
-                    && !(child instanceof android.widget.Button)) {
-                if (hasBadgeSpan(((TextView) child).getText())) return true;
-            } else if (child instanceof android.view.ViewGroup) {
-                if (hasOtherBadgeInRow((android.view.ViewGroup) child, exclude)) return true;
-            }
-        }
-        return false;
-    }
-
-    /** Fallback badge for phone Recent / zero-suggest rows that show only a place title (no km/min). */
-    static void decorateTitleTextView(TextView tv, Context context) {
-        if (tv == null || tv instanceof android.widget.EditText
-                || tv instanceof android.widget.Button || !tv.isShown()) return;
-        CharSequence raw = tv.getText();
-        CharSequence base = stripBadgeSpans(raw);
-        boolean hadBadge = base != raw;
-        if (!showEstimate(context) || (!DEMO && !fresh(timestamp, System.currentTimeMillis()))) {
-            if (hadBadge && base != null) {
-                reapplying = true;
-                try {
-                    tv.setText(base, TextView.BufferType.SPANNABLE);
-                } finally {
-                    reapplying = false;
-                }
-            }
-            return;
-        }
-        if (base == null || base.length() == 0) return;
-        String baseStr = base.toString().trim();
-        if (baseStr.isEmpty() || baseStr.contains(SUFFIX_TAIL)
-                || looksLikeDuration(baseStr) || findSearchDistance(baseStr) != null) {
-            return;
-        }
-        if (!"home".equalsIgnoreCase(baseStr) && !"work".equalsIgnoreCase(baseStr) && baseStr.length() < 4) {
-            return;
-        }
-        String lower = baseStr.toLowerCase(java.util.Locale.ROOT);
-        if (lower.startsWith("open") || lower.startsWith("closed")) return;
-        android.view.ViewGroup row = null;
-        android.view.ViewParent current = tv.getParent();
-        for (int level = 0; level < 3 && current instanceof android.view.ViewGroup; level++) {
-            android.view.ViewGroup parent = (android.view.ViewGroup) current;
-            if (isAbsOrRecyclerView(parent) || isCarSearchList(parent)
-                    || countVisibleTextViews(parent) > 4 || isMultiRowContainer(parent)) {
-                break;
-            }
-            row = parent;
-            current = parent.getParent();
-        }
-        if (row != null) {
-            if (hasOtherMatchingRowMetric(row, tv, true)
-                    || hasOtherMatchingRowMetric(row, tv, false)
-                    || hasOtherBadgeInRow(row, tv)) {
-                return;
-            }
-        }
-        int arrival = -1;
-        boolean approximate = false;
-        Double cachedKm = lookupPlaceDistanceKm(baseStr);
-        if (cachedKm != null) {
-            arrival = arrivalPercentForDistanceKm(cachedKm);
-        }
-        if (arrival < 0) {
-            double[] coords = lookupPlaceCoordinates(baseStr);
-            if (coords != null) {
-                arrival = arrivalPercentForLatLng(context, coords[0], coords[1]);
-                approximate = true;
-            }
-        }
-        if (arrival < 0) return;
-        String inserted = SUFFIX_TAIL + BydEtaText.formatSearchBattery(arrival, approximate);
-        int color = socColor(tv, arrival);
-        int insertAt = base.length();
-        int spanEnd = insertAt + inserted.length();
-        if (hadBadge && raw instanceof android.text.Spanned) {
-            android.text.Spanned spanned = (android.text.Spanned) raw;
-            BatteryBadgeSpan[] existing = spanned.getSpans(0, raw.length(), BatteryBadgeSpan.class);
-            String expected = base.toString() + inserted;
-            if (existing != null && existing.length == 1
-                    && existing[0].getForegroundColor() == color
-                    && spanned.getSpanStart(existing[0]) == insertAt
-                    && spanned.getSpanEnd(existing[0]) == spanEnd
-                    && expected.equals(raw.toString())) {
-                return;
-            }
-        }
-        android.text.SpannableStringBuilder ssb = new android.text.SpannableStringBuilder(base);
-        ssb.append(inserted);
-        ssb.setSpan(new BatteryBadgeSpan(color), insertAt, spanEnd, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-        reapplying = true;
-        try {
-            tv.setText(ssb, TextView.BufferType.SPANNABLE);
-        } finally {
-            reapplying = false;
-        }
-    }
-
     /** Decorates phone search bar autocomplete suggestions and search result lists with destination battery. */
     static void paintPhoneSearchResults(android.app.Activity activity) {
         if (activity == null) return;
@@ -2041,7 +1888,7 @@ public final class BydVehicle {
         seedLocalPlaceCoordinates(activity);
         if (searchBarOpen) {
             if (contentRoot != null && contentRoot.isShown()) {
-                walkPhoneSearch(contentRoot, activity, navLabel, omniboxContainer, true);
+                walkPhoneSearch(contentRoot, activity, navLabel, omniboxContainer);
                 return;
             }
             for (String name : PHONE_SEARCH_CONTAINER_IDS) {
@@ -2049,10 +1896,10 @@ public final class BydVehicle {
                 if (id == 0) continue;
                 View container = activity.findViewById(id);
                 if (container == null || !container.isShown()) continue;
-                walkPhoneSearch(container, activity, navLabel, omniboxContainer, true);
+                walkPhoneSearch(container, activity, navLabel, omniboxContainer);
             }
             if (fullscreens != null && fullscreens.isShown()) {
-                walkPhoneSearch(fullscreens, activity, navLabel, omniboxContainer, true);
+                walkPhoneSearch(fullscreens, activity, navLabel, omniboxContainer);
             }
             return;
         }
@@ -2061,7 +1908,7 @@ public final class BydVehicle {
             if (id == 0) continue;
             View container = activity.findViewById(id);
             if (container == null || !container.isShown()) continue;
-            walkPhoneSearch(container, activity, navLabel, omniboxContainer, false);
+            walkPhoneSearch(container, activity, navLabel, omniboxContainer);
         }
         if (contentRoot != null && contentRoot.isShown()) {
             walkPhoneDirections(contentRoot, activity, navLabel, omniboxContainer);
@@ -2096,20 +1943,16 @@ public final class BydVehicle {
     }
 
     private static void walkPhoneSearch(
-            View view, Context context, View navLabel, View excludeContainer, boolean allowTitleFallback) {
+            View view, Context context, View navLabel, View excludeContainer) {
         if (view == null || view == navLabel || view == excludeContainer || !view.isShown()) return;
         if (view instanceof TextView) {
-            TextView tv = (TextView) view;
-            decorateDistanceTextView(tv, context);
-            if (allowTitleFallback && !hasBadgeSpan(tv.getText())) {
-                decorateTitleTextView(tv, context);
-            }
+            decorateDistanceTextView((TextView) view, context);
             return;
         }
         if (view instanceof android.view.ViewGroup) {
             android.view.ViewGroup group = (android.view.ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) {
-                walkPhoneSearch(group.getChildAt(i), context, navLabel, excludeContainer, allowTitleFallback);
+                walkPhoneSearch(group.getChildAt(i), context, navLabel, excludeContainer);
             }
         }
     }
