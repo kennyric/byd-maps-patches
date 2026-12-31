@@ -19,7 +19,7 @@ Forked from [nl-morphe-patches](https://gitlab.com/johninnld/nl-morphe-patches) 
 3. Select **Google Maps** in Morphe Manager and follow its prompt to fetch the matching original app.
    Morphe knows this bundle is pinned to **Google Maps `26.44.06.1006895251`** (versionCode `1068856906`, `minSdk 29`) and guides you to that exact build, so you do not need to hunt for it on APKMirror yourself.
 4. Tap **Patch** and keep the defaults — the BYD battery and Android Auto patches are already selected.
-5. **Reinstall the patched APK through KingInstaller** before using it in the car — see [Android Auto setup](#android-auto--byd-open-remote-setup). A normal install works on the phone, but Android Auto only lists navigation apps that were installed as if from Google Play.
+5. Before installing, open Morphe Manager **Settings → Installation** and set it to **Install as Play Store**, then tap **Install** directly in Morphe Manager — see [Android Auto setup](#android-auto--byd-open-remote-setup). A normal install works on the phone, but Android Auto only lists navigation apps installed as if from Google Play.
 
 ### Option 2 — Morphe Desktop CLI (on PC)
 Download the latest `patches-*.mpp` from [Releases](https://github.com/kennyric/byd-maps-patches/releases/latest) and run:
@@ -36,21 +36,19 @@ java -jar morphe-desktop-2.2.0-all.jar patch \
 
 1. **Install [BYD Open Remote](https://github.com/kennyric/byd-open-remote/releases/latest) (`≥ 1.1.0`)** on your phone and sign in with your BYD account.
    - If you patched with `Add microG-RE support`, set BYD Open Remote's target package to `org.ungoogled.android.apps.maps.microg`. Otherwise leave the default `org.ungoogled.android.apps.maps`.
-2. **Install [KingInstaller](https://github.com/fcaronte/KingInstaller/releases/latest)** on the phone — download the `.apk` from **Assets**, not the source code. Its classic, non-root method is all you need; **no Shizuku**.
-3. **Install the patched Maps APK through KingInstaller.** In Morphe's finished patching screen, tap **Install**, choose **KingInstaller**, and let it install with no switches enabled.
-   - If KingInstaller is not offered, export the patched APK from Morphe, open KingInstaller, select that APK, and install it there.
-   - **Why this matters:** Android Auto only lists navigation apps installed as if from Google Play. KingInstaller records the Play Store as the installer; a normal install records Morphe or your file manager, so Maps stays hidden.
-   - ADB alternative: `adb install -i com.android.vending -r maps-byd.apk`
-4. On the phone, open **Settings → Android Auto → Customize launcher** and enable **Ungoogled Maps**. If it is still missing, force-stop `com.google.android.projection.gearhead` or reconnect the phone.
-5. Install every future patched update through KingInstaller too — a normal install can change the recorded installer again.
+2. **Set Morphe Manager to install as Play Store:** open Morphe Manager **Settings → Installation**, enable **Install as Play Store**, and install the patched Maps APK directly from Morphe Manager (no KingInstaller or external installer needed).
+   - **Why this matters:** Android Auto only lists navigation apps installed as if from Google Play. Setting **Install as Play Store** records `com.android.vending` as the installer; a normal install records a regular package installer, so Maps stays hidden in Android Auto.
+   - ADB alternative (CLI builds): `adb install -i com.android.vending -r maps-byd.apk`
+3. On the phone, open **Settings → Android Auto → Customize launcher** and enable **Ungoogled Maps**. If it is still missing, force-stop `com.google.android.projection.gearhead` or reconnect the phone.
+4. With **Install as Play Store** enabled in Morphe Manager, future patched updates installed through Morphe Manager automatically keep the Play Store installer record.
 
 ### Already patched and installed?
 
-If the patched app already runs on the phone but never appears in Android Auto, reinstall it through KingInstaller. You do not need to unpatch or start over:
+If the patched app already runs on the phone but never appears in Android Auto, reinstall it with Morphe Manager's **Install as Play Store** setting enabled. You do not need to unpatch or start over:
 
-1. Use the patched APK you installed. If you no longer have it, patch the same original Google Maps version again in Morphe — with the same Morphe signing key, the result installs over the existing app as an update.
-2. Open KingInstaller, select that patched APK, and tap **Install** with no switches enabled. Confirm **Update** when Android asks.
-3. If KingInstaller reports a signature conflict, the installed copy was signed with a different key. Uninstall that copy first (this deletes its app data), then install the patched APK through KingInstaller again.
+1. Open Morphe Manager **Settings → Installation** and set it to **Install as Play Store**.
+2. Reinstall/update using your patched APK (if you no longer have it, patch the same original Google Maps version again in Morphe — with the same Morphe signing key, it installs over the existing app as an update).
+3. If Android reports a signature conflict, the installed copy was signed with a different key. Uninstall that copy first (this deletes its app data), then install the patched APK again from Morphe Manager.
 
 ---
 
