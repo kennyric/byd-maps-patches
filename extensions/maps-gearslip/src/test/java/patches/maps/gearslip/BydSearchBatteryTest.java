@@ -1113,4 +1113,57 @@ public final class BydSearchBatteryTest {
         assertEquals("2 hr 12", transitTab.getText().toString());
         assertEquals("Start 13 km", startBtn.getText().toString());
     }
+
+    @Test
+    public void phoneSearchTickDoesNotStripViewModelBadgesOnHomeWorkOrRecent() {
+        BydVehicle.contextOverrideForTesting = context;
+        BydVehicle.locationOverrideForTesting = new double[]{0.0, 0.0};
+        // 40 km road equivalent => 54% at 62% / 310 km.
+        double farLat = (40.0 / 1.25) / 111.195;
+
+        FakeAliasVm workVm = new FakeAliasVm(farLat, 0.0, "Work", "Gereja Kri...");
+        FakeRecentVm recentVm = new FakeRecentVm(farLat, 0.0, "NUNU Bakehouse", "NUNU Bakehouse", "Saved in Jakarta");
+        BydVehicle.recordPhoneAliasPlace(workVm);
+        BydVehicle.recordPhoneRecentPlace(recentVm);
+
+        SearchHostActivity host = Robolectric.buildActivity(SearchHostActivity.class).setup().get();
+        int omniboxContainerId = 0x7f991401;
+        int omniboxEditId = 0x7f991402;
+        host.ids.put("search_omnibox_container", omniboxContainerId);
+        host.ids.put("search_omnibox_edit_text", omniboxEditId);
+
+        FrameLayout root = new FrameLayout(host);
+        FrameLayout omniboxContainer = new FrameLayout(host);
+        omniboxContainer.setId(omniboxContainerId);
+        EditText searchEdit = new EditText(host);
+        searchEdit.setId(omniboxEditId);
+        searchEdit.setText("");
+        omniboxContainer.addView(searchEdit);
+        root.addView(omniboxContainer);
+
+        LinearLayout body = new LinearLayout(host);
+        body.setOrientation(LinearLayout.VERTICAL);
+        TextView workSub = new TextView(host);
+        workSub.setText(BydVehicle.decoratePhoneAliasSubtitle(workVm));
+        TextView recentTitle = new TextView(host);
+        recentTitle.setText(BydVehicle.decoratePhoneRecentTitle(recentVm, "NUNU Bakehouse"));
+        body.addView(workSub);
+        body.addView(recentTitle);
+        root.addView(body);
+
+        host.setContentView(root, new FrameLayout.LayoutParams(1080, 1920));
+        root.measure(
+                View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, 1080, 1920);
+        shadowOf(Looper.getMainLooper()).idle();
+
+        // Simulate multiple 700ms TICK passes; ViewModel badges must survive intact.
+        BydVehicle.paintPhoneSearchResults(host);
+        BydVehicle.paintPhoneSearchResults(host);
+        BydVehicle.paintPhoneSearchResults(host);
+
+        assertEquals("54% • Gereja Kri...", workSub.getText().toString());
+        assertEquals("NUNU Bakehouse • 54%", recentTitle.getText().toString());
+    }
 }

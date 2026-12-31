@@ -980,13 +980,13 @@ public final class BydVehicle {
                 String prefix = badge + SUFFIX_TAIL;
                 ssb = new android.text.SpannableStringBuilder(prefix);
                 ssb.append(title);
-                ssb.setSpan(new BatteryBadgeSpan(color), 0, prefix.length(),
+                ssb.setSpan(new ViewModelBadgeSpan(color), 0, prefix.length(),
                         android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
             } else {
                 ssb = new android.text.SpannableStringBuilder(title);
                 int start = ssb.length();
                 ssb.append(SUFFIX_TAIL).append(badge);
-                ssb.setSpan(new BatteryBadgeSpan(color), start, ssb.length(),
+                ssb.setSpan(new ViewModelBadgeSpan(color), start, ssb.length(),
                         android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
             return ssb;
@@ -1031,14 +1031,14 @@ public final class BydVehicle {
             int color = socColorForContext(ctx, arrival);
             if (subtitle.length() == 0) {
                 android.text.SpannableStringBuilder ssb = new android.text.SpannableStringBuilder(badge);
-                ssb.setSpan(new BatteryBadgeSpan(color), 0, ssb.length(),
+                ssb.setSpan(new ViewModelBadgeSpan(color), 0, ssb.length(),
                         android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                 return ssb;
             }
             String prefix = badge + SUFFIX_TAIL;
             android.text.SpannableStringBuilder ssb = new android.text.SpannableStringBuilder(prefix);
             ssb.append(subtitle);
-            ssb.setSpan(new BatteryBadgeSpan(color), 0, prefix.length(),
+            ssb.setSpan(new ViewModelBadgeSpan(color), 0, prefix.length(),
                     android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
             return ssb;
         } catch (RuntimeException ignored) {
@@ -1136,6 +1136,11 @@ public final class BydVehicle {
     /** Span marking a badge we injected into a search result TextView so it can be replaced/stripped cleanly. */
     private static final class BatteryBadgeSpan extends android.text.style.ForegroundColorSpan {
         BatteryBadgeSpan(int color) { super(color); }
+    }
+
+    /** Span marking a badge injected by a phone ViewModel hook (Layhz/Layea); never stripped by distance walks. */
+    private static final class ViewModelBadgeSpan extends android.text.style.ForegroundColorSpan {
+        ViewModelBadgeSpan(int color) { super(color); }
     }
 
     static final class DistanceMatch {
@@ -1836,8 +1841,11 @@ public final class BydVehicle {
 
     private static boolean hasBadgeSpan(CharSequence text) {
         if (!(text instanceof android.text.Spanned)) return false;
-        BatteryBadgeSpan[] spans = ((android.text.Spanned) text).getSpans(0, text.length(), BatteryBadgeSpan.class);
-        return spans != null && spans.length > 0;
+        android.text.Spanned spanned = (android.text.Spanned) text;
+        BatteryBadgeSpan[] distSpans = spanned.getSpans(0, text.length(), BatteryBadgeSpan.class);
+        if (distSpans != null && distSpans.length > 0) return true;
+        ViewModelBadgeSpan[] vmSpans = spanned.getSpans(0, text.length(), ViewModelBadgeSpan.class);
+        return vmSpans != null && vmSpans.length > 0;
     }
 
     /** Decorates phone search bar autocomplete suggestions and search result lists with destination battery. */
