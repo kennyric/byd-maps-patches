@@ -1,3 +1,9 @@
+## [1.96.0-dev.9](https://github.com/kennyric/byd-maps-patches/compare/v1.96.0-dev.8...v1.96.0-dev.9) (2026-12-31)
+
+### 🐛 Bug Fixes
+
+* **Google Maps:** remove duplicate battery badges on phone typed search results (e.g. `4.9 km • 95%` + `Mie ayam kang boy • 95%`) and stop ellipsizing narrow `Home` / `Work` chip titles by removing the redundant `decorateTitleTextView` view-tree fallback from `walkPhoneSearch` (`Layhz` and `Layea` ViewModel hooks continue covering `Recent` rows and alias chip subtitles) ([2b47c8f](https://github.com/kennyric/byd-maps-patches/commit/2b47c8f9bf90229e24ededf33671001c0fba8671))
+
 ## [1.96.0-dev.8](https://github.com/kennyric/byd-maps-patches/compare/v1.96.0-dev.7...v1.96.0-dev.8) (2026-12-30)
 
 ### 🐛 Bug Fixes
