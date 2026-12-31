@@ -1,3 +1,9 @@
+## [1.96.0-dev.10](https://github.com/kennyric/byd-maps-patches/compare/v1.96.0-dev.9...v1.96.0-dev.10) (2026-12-31)
+
+### 🐛 Bug Fixes
+
+* **Google Maps:** fix blinking `Home` / `Work` chip badges and disappearing phone `Recent` badges by separating ViewModel-injected badges (`Layhz.j()` and `Layea.l()`) onto their own `ViewModelBadgeSpan` so `decorateDistanceTextView`'s 700ms `stripBadgeSpans` pass never strips them ([9aae71b](https://github.com/kennyric/byd-maps-patches/commit/9aae71b0ccfbd8371e4e4baed502066a35dace7a))
+
 ## [1.96.0-dev.9](https://github.com/kennyric/byd-maps-patches/compare/v1.96.0-dev.8...v1.96.0-dev.9) (2026-12-31)
 
 ### 🐛 Bug Fixes
